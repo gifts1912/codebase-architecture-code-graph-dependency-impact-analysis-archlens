@@ -15,7 +15,7 @@ To try it, choose “Try Demo” on the welcome strip. Your first 5 codebases ar
 
 ## Supported code
 
-TypeScript, JavaScript, Python, Go and Rust, including `tsconfig` path aliases.
+TypeScript, JavaScript, Python, Go and Rust, including `tsconfig` path aliases and monorepo workspace packages.
 
 Everything runs on your computer: no source upload, no model tokens. It reads static references, so calls decided at run time (reflection, paths built from strings) are not seen.
 

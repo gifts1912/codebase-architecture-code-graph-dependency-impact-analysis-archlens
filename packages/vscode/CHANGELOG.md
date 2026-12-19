@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 0.1.7 (2026-12-20)
+
+- Imports are resolved the way each language does it, including workspace packages in a monorepo, `tsconfig` path aliases and re-exports, so fewer callers are missed.
+- Large repositories open by folder first; click a folder to see its files.
+- The graph follows dark themes, shows every affected import, and the result scrolls into view when the analysis finishes.
+- Fixed: "Copy Agent Brief" failed in DeepSeek Harness and in VS Code.
+- The Chinese interface no longer mixes in English terms.
+- DeepSeek Harness: asks once for a GitHub star after your first successful impact analysis.
+- The GitHub repository was renamed; old links redirect.
+
 ## 0.1.6 (2026-12-17)
 
 - Fixed: in VS Code, links in the panel (the website, buying, other tools) did nothing. They now open in your browser after VS Code asks once.

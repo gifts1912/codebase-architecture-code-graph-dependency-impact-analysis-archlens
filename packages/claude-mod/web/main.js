@@ -65,6 +65,96 @@ function trialDaysLeft(state, now = Date.now()) {
   return remaining > 0 ? Math.ceil(remaining / DAY_MS) : 0;
 }
 
+// ../../packages/kit-web/dist/new-version.js
+var SEEN = "yunfan.newVersion.seen";
+function createNewVersionView(options) {
+  const { t, panel, openDownload } = options;
+  let drawn = "";
+  let card;
+  let line;
+  const seen = () => {
+    try {
+      return localStorage.getItem(SEEN);
+    } catch {
+      return null;
+    }
+  };
+  function content(next) {
+    const title = document.createElement("strong");
+    title.textContent = t("newVersionTitle", { version: next.version });
+    const text = document.createElement("span");
+    text.textContent = t(`newVersion.${next.how}`);
+    const nodes = [title, text];
+    if (next.command) {
+      const command = document.createElement("code");
+      command.textContent = next.command;
+      const copy = document.createElement("button");
+      copy.type = "button";
+      copy.textContent = t("newVersionCopy");
+      copy.addEventListener("click", () => {
+        void navigator.clipboard?.writeText(next.command).then(() => {
+          copy.textContent = t("newVersionCopied");
+        }, () => {
+        });
+      });
+      nodes.push(command, copy);
+    } else if (next.how === "reinstall" && openDownload) {
+      const open = document.createElement("button");
+      open.type = "button";
+      open.textContent = t("newVersionDownload");
+      open.addEventListener("click", openDownload);
+      nodes.push(open);
+    }
+    return nodes;
+  }
+  function remove() {
+    card?.remove();
+    line?.remove();
+    card = line = void 0;
+    drawn = "";
+  }
+  return {
+    remove,
+    show(next) {
+      const key = next ? JSON.stringify(next) : "";
+      if (key === drawn)
+        return;
+      remove();
+      drawn = key;
+      if (!next)
+        return;
+      line = document.createElement("div");
+      line.className = "account-new-version";
+      line.append(...content(next));
+      const feedback = panel.querySelector("#account-feedback-bar");
+      if (feedback)
+        feedback.before(line);
+      else
+        panel.append(line);
+      if (seen() === next.version)
+        return;
+      card = document.createElement("div");
+      card.className = "new-version-card";
+      card.setAttribute("role", "status");
+      const close = document.createElement("button");
+      close.type = "button";
+      close.className = "new-version-close";
+      close.textContent = "\xD7";
+      close.setAttribute("aria-label", t("newVersionClose"));
+      close.addEventListener("click", () => {
+        try {
+          localStorage.setItem(SEEN, next.version);
+        } catch {
+        }
+        card?.remove();
+        card = void 0;
+      });
+      card.append(...content(next), close);
+      document.body.append(card);
+    }
+  };
+}
+
 // ../../packages/kit-web/dist/feedback.js
 var MAX_IMAGES = 4;
 var MAX_IMAGE_BYTES = 512 * 1024;
@@ -994,6 +1084,75 @@ function createPhoneSignIn({ t, applyI18n, locale }, api, onSignedIn, magicLinkM
   };
 }
 
+// ../../packages/kit-web/dist/card-form.js
+var SESSION = /^https:\/\/(?:test\.)?checkout\.dodopayments\.com\/session\/cks_[A-Za-z0-9_-]+$/;
+var RESIZE = "[dodo-iframe-resize]";
+var SILENT_MS = 15e3;
+var canEmbedCardForm = (url) => SESSION.test(url);
+function mountCardForm(slot, url, title, onEvent) {
+  const address = new URL(url);
+  const origin = address.origin;
+  address.pathname = `/inline${address.pathname}`;
+  address.searchParams.set("manualRedirect", "true");
+  const frame = document.createElement("iframe");
+  frame.className = "card-pay-frame";
+  frame.title = title;
+  frame.referrerPolicy = "no-referrer";
+  frame.allow = "payment *";
+  frame.setAttribute("sandbox", "allow-same-origin allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox");
+  let heard = false;
+  const silent = window.setTimeout(() => {
+    if (!heard)
+      onEvent({ type: "unavailable" });
+  }, SILENT_MS);
+  const ping = () => frame.contentWindow?.postMessage({ kind: RESIZE, type: "parent-ping" }, origin);
+  const onMessage = (event) => {
+    if (event.origin !== origin || event.source !== frame.contentWindow)
+      return;
+    const data = event.data;
+    if (!data || typeof data !== "object")
+      return;
+    if (data.kind === RESIZE) {
+      if (data.type === "child-ready")
+        frame.contentWindow?.postMessage({ kind: RESIZE, type: "parent-ack" }, origin);
+      if (data.type === "size" && Number.isFinite(data.height))
+        frame.style.height = `${Math.min(2400, Math.max(240, Math.ceil(data.height)))}px`;
+      return;
+    }
+    const message = data.data?.message ?? {};
+    if (data.event_type === "checkout.form_ready") {
+      heard = true;
+      onEvent({ type: "ready" });
+    } else if (data.event_type === "checkout.status" && message.status === "succeeded") {
+      onEvent({ type: "paid" });
+    } else if (data.event_type === "checkout.redirect_requested" || data.event_type === "checkout.redirect") {
+      const to = message.redirect_to;
+      if (typeof to === "string" && /^https:\/\//i.test(to))
+        onEvent({ type: "bank", url: to });
+    } else if (data.event_type === "checkout.link_expired") {
+      onEvent({ type: "expired" });
+    }
+  };
+  const onBlocked = (event) => {
+    if (!/^(?:frame-src|child-src|default-src)$/.test(event.effectiveDirective) || !event.blockedURI.startsWith(origin))
+      return;
+    remove();
+    onEvent({ type: "unavailable" });
+  };
+  function remove() {
+    window.clearTimeout(silent);
+    window.removeEventListener("message", onMessage);
+    document.removeEventListener("securitypolicyviolation", onBlocked);
+    frame.remove();
+  }
+  window.addEventListener("message", onMessage);
+  document.addEventListener("securitypolicyviolation", onBlocked);
+  frame.addEventListener("load", ping);
+  frame.src = address.href;
+  slot.append(frame);
+  return remove;
+}
+
 // ../../packages/kit-web/dist/wechat-pay.js
 function formatMoney(symbol, minor) {
   if (!Number.isFinite(minor) || minor <= 0)
@@ -1025,6 +1184,8 @@ function createWechatPay(ui, orderPro, checkLicense, getAccount, onPaid, openCar
   const refreshBtn = view.querySelector("#refresh-wechat-pay");
   const cardStage = view.querySelector("#card-pay-stage");
   const cardBtn = view.querySelector("#card-pay-btn");
+  const cardForm = view.querySelector("#card-pay-form");
+  const cardLoading = view.querySelector("#card-pay-loading");
   const expiresEl = view.querySelector("#wechat-pay-expires");
   const signInLinkBtn = view.querySelector("#wechat-pay-sign-in");
   const closeBtn = view.querySelector("#close-wechat-pay");
@@ -1034,6 +1195,39 @@ function createWechatPay(ui, orderPro, checkLicense, getAccount, onPaid, openCar
   let expiryTimer = 0;
   let session = 0;
   let refreshing = false;
+  let cardStep = "browser";
+  let bankUrl = "";
+  let removeForm;
+  function dropForm() {
+    removeForm?.();
+    removeForm = void 0;
+  }
+  function showCardForm(url) {
+    dropForm();
+    bankUrl = "";
+    if (!canEmbedCardForm(url)) {
+      cardStep = "browser";
+      return;
+    }
+    cardStep = "loading";
+    const id = session;
+    removeForm = mountCardForm(cardForm, url, t("cardPayTitle"), (event) => {
+      if (id !== session)
+        return;
+      if (event.type === "expired") {
+        close();
+        startBuy?.();
+        return;
+      }
+      if (event.type === "bank") {
+        bankUrl = event.url;
+        openCardUrl(bankUrl);
+      }
+      cardStep = event.type === "paid" ? "paid" : event.type === "bank" ? "bank" : event.type === "ready" ? "ready" : "browser";
+      render();
+      scheduleTimers();
+    });
+  }
   function render() {
     if (!current)
       return;
@@ -1053,8 +1247,15 @@ function createWechatPay(ui, orderPro, checkLicense, getAccount, onPaid, openCar
       amountEl.textContent = formatUsd(current.amountCents ?? ui.cardAmountCents, dateTag());
       qrStage.hidden = true;
       cardStage.hidden = false;
-      cardBtn.textContent = t("cardPayBtn");
-      expiresEl.textContent = t("cardPayWaiting");
+      view.dataset.step = cardStep;
+      cardLoading.hidden = cardStep !== "loading";
+      cardLoading.textContent = t("cardPayLoading");
+      const main = cardStep === "browser" || cardStep === "bank";
+      cardBtn.className = main ? "buy" : "link-btn card-pay-link";
+      cardBtn.hidden = cardStep === "paid";
+      cardBtn.textContent = t(cardStep === "bank" ? "cardPayBank" : main ? "cardPayBtn" : "cardPayBrowser");
+      cardForm.hidden = cardStep === "bank" || cardStep === "paid";
+      expiresEl.textContent = t(cardStep === "paid" ? "cardPayConfirming" : cardStep === "bank" ? "cardPayBankWaiting" : "cardPayWaiting");
       return;
     }
     amountEl.textContent = formatRmb(current.amountFen);
@@ -1132,7 +1333,7 @@ function createWechatPay(ui, orderPro, checkLicense, getAccount, onPaid, openCar
       }
       if (id === session && view.isConnected)
         scheduleTimers();
-    }, 2500);
+    }, cardStep === "paid" && current.mode === "card" ? 1e3 : 2500);
   }
   function refreshLanguage() {
     applyI18n(view);
@@ -1145,6 +1346,7 @@ function createWechatPay(ui, orderPro, checkLicense, getAccount, onPaid, openCar
     session++;
     window.clearTimeout(pollTimer);
     window.clearTimeout(expiryTimer);
+    dropForm();
     view.remove();
     current = void 0;
     refreshing = false;
@@ -1185,7 +1387,7 @@ function createWechatPay(ui, orderPro, checkLicense, getAccount, onPaid, openCar
   });
   cardBtn.addEventListener("click", () => {
     if (current?.mode === "card")
-      openCardUrl(current.url);
+      openCardUrl(cardStep === "bank" ? bankUrl : current.url);
   });
   signInLinkBtn?.addEventListener("click", () => {
     close();
@@ -1199,9 +1401,11 @@ function createWechatPay(ui, orderPro, checkLicense, getAccount, onPaid, openCar
       trigger = button;
       current = data;
       slot.append(view);
+      if (data.mode === "card")
+        showCardForm(data.url);
       refreshLanguage();
       scheduleTimers();
-      (data.mode === "card" ? cardBtn : closeBtn).focus();
+      (data.mode === "card" && cardStep === "browser" ? cardBtn : closeBtn).focus();
     },
     close,
     refreshLanguage,
@@ -1214,7 +1418,7 @@ var $ = (sel) => document.querySelector(sel);
 async function createPro(host, ui, showToast2, options = {}) {
   const { t, locale } = ui;
   const dateTag = () => ui.dateTag?.() ?? (locale() === "zh" ? "zh-CN" : "en-US");
-  const FEATURES2 = ui.features;
+  const FEATURES2 = [.../* @__PURE__ */ new Set([...ui.topFeatures ?? [], ...ui.features])];
   let state = { pro: false };
   const counted = /* @__PURE__ */ new Set();
   function countOnce(event) {
@@ -1284,6 +1488,12 @@ async function createPro(host, ui, showToast2, options = {}) {
   const isApple = host.capabilities.account === "apple";
   const canBuy = host.capabilities.account === "purchase" || isApple;
   const canSignIn = host.capabilities.account !== "none";
+  const topFeatures = canBuy ? ui.topFeatures?.length ? ui.topFeatures : ui.features.slice(0, 4) : void 0;
+  let allFeatures = false;
+  let askedFeature;
+  const priceTag = document.createElement("p");
+  const assure = document.createElement("p");
+  const moreFeatures = document.createElement("button");
   let applePrice = ui.applePrice?.[locale()] ?? "";
   const actions = [
     accountBuy,
@@ -1354,6 +1564,41 @@ async function createPro(host, ui, showToast2, options = {}) {
       }
       li.textContent = t(`feature.${f}`);
     }
+    syncShortPaywall();
+  }
+  function mountShortPaywall() {
+    if (!topFeatures)
+      return;
+    card.classList.add("upgrade-card--short");
+    priceTag.className = "upgrade-price";
+    assure.className = "upgrade-assure";
+    moreFeatures.className = "link-btn upgrade-more";
+    moreFeatures.type = "button";
+    listen(moreFeatures, "click", () => {
+      allFeatures = !allFeatures;
+      syncShortPaywall();
+    });
+    list.after(moreFeatures);
+    const footer = $(".upgrade-buy");
+    footer.prepend(priceTag);
+    buy.after(assure);
+    footer.after(...[upgradeFallbackWrap, upgradeProductPage, buyBundle].filter((el2) => el2 !== null));
+  }
+  function syncShortPaywall() {
+    if (!topFeatures)
+      return;
+    const shown = /* @__PURE__ */ new Set([...topFeatures, ...askedFeature ? [askedFeature] : []]);
+    for (const li of list.querySelectorAll("li"))
+      li.hidden = !allFeatures && !shown.has(li.dataset.feature ?? "");
+    moreFeatures.hidden = FEATURES2.every((f) => shown.has(f));
+    moreFeatures.textContent = t(allFeatures ? "paywallLess" : "paywallMore", { count: FEATURES2.length });
+    moreFeatures.setAttribute("aria-expanded", String(allFeatures));
+    priceTag.hidden = assure.hidden = isApple || state.pro;
+    if (isApple)
+      return;
+    priceTag.textContent = t("proPriceTag");
+    assure.textContent = t("paywallAssure");
+    buy.textContent = t("buyPro").replace(/\s*[（(][^（()）]*[）)]\s*$/, "");
   }
   function localizeMembership() {
     if (!canBuy) {
@@ -1361,6 +1606,20 @@ async function createPro(host, ui, showToast2, options = {}) {
       $(".upgrade-sub").textContent = t(canSignIn ? "accountSync" : "accountUnavailable");
     }
   }
+  const newVersionView = createNewVersionView({
+    t: (key, params) => t(key, params),
+    panel,
+    ...ui.productUrl && {
+      openDownload: () => {
+        const url = typeof ui.productUrl === "string" ? ui.productUrl : ui.productUrl[locale() === "zh" ? "zh" : "en"];
+        if (host.openExternalUrl)
+          host.openExternalUrl(url);
+        else
+          window.open(url, "_blank", "noopener,noreferrer");
+      }
+    }
+  });
+  mountShortPaywall();
   refreshFeatures();
   localizeMembership();
   function setBusy(next) {
@@ -1524,6 +1783,7 @@ async function createPro(host, ui, showToast2, options = {}) {
       return;
     }
     disarmSignOut();
+    newVersionView.remove();
     phoneSignIn?.close();
     wechatPay?.close();
     setBusy(true);
@@ -1715,6 +1975,12 @@ async function createPro(host, ui, showToast2, options = {}) {
     if (!open && panel.querySelector(".phone-sign-in") && phoneSignIn?.isVerifying())
       return;
     panel.hidden = !open;
+    if (open) {
+      panel.style.right = "";
+      const left = panel.getBoundingClientRect().left;
+      if (left < 8)
+        panel.style.right = `${Math.round(left - 8)}px`;
+    }
     if (!open && panel.querySelector(".phone-sign-in"))
       phoneSignIn?.close();
     if (!open && panel.querySelector(".wechat-pay"))
@@ -1842,6 +2108,9 @@ async function createPro(host, ui, showToast2, options = {}) {
     if (feature)
       locked.textContent = t("locked", { feature: t(`featureName.${feature}`) });
     list.querySelectorAll("li").forEach((li) => li.classList.toggle("highlight", li.dataset.feature === feature));
+    askedFeature = feature;
+    allFeatures = false;
+    syncShortPaywall();
     checkoutMsg.hidden = true;
     dialog.hidden = false;
     updateModalAccessibility(accessible);
@@ -1857,6 +2126,7 @@ async function createPro(host, ui, showToast2, options = {}) {
       phoneSignIn.open($("#upgrade-phone-slot"), upgradeSignIn, { prefill: state.lastSignIn, closable: false });
     }
   }
+  const mayAutoOpen = () => typeof options.autoOpen !== "function" || options.autoOpen();
   function renderState() {
     clearTimeout(expiryTimer);
     const now = Date.now();
@@ -1972,7 +2242,7 @@ async function createPro(host, ui, showToast2, options = {}) {
     trialStatus.hidden = !(trial || Boolean(fq?.activeAllowed) || Boolean(fqReadyBanner));
     trialStatus.textContent = trial || fq?.activeAllowed ? trialEnd : fqReadyBanner;
     expiredMessage.hidden = accessible || Boolean(fq && !fqExhausted);
-    expiredMessage.textContent = isApple ? t("applePaywallNote", { price: applePrice }) : fqExhausted ? t(canBuy ? signedIn() ? "freeQuotaExpiredSignedIn" : "freeQuotaExpired" : !canSignIn ? "freeQuotaExpiredNoAccount" : signedIn() ? "freeQuotaExpiredNoPro" : "freeQuotaExpiredSignIn", fqVars) : t(canBuy ? signedIn() ? "trialExpiredSignedIn" : "trialExpired" : !canSignIn ? "trialExpiredNoAccount" : signedIn() ? "trialExpiredNoPro" : "trialExpiredSignIn");
+    expiredMessage.textContent = isApple ? t("applePaywallNote", { price: applePrice }) : fqExhausted ? t(topFeatures ? "paywallQuotaGone" : canBuy ? signedIn() ? "freeQuotaExpiredSignedIn" : "freeQuotaExpired" : !canSignIn ? "freeQuotaExpiredNoAccount" : signedIn() ? "freeQuotaExpiredNoPro" : "freeQuotaExpiredSignIn", fqVars) : t(canBuy ? signedIn() ? "trialExpiredSignedIn" : "trialExpired" : !canSignIn ? "trialExpiredNoAccount" : signedIn() ? "trialExpiredNoPro" : "trialExpiredSignIn");
     const opens = !state.pro && typeof state.usage?.opens === "number" && state.usage.opens > 0 ? state.usage.opens : 0;
     const edits = !state.pro && typeof state.usage?.edits === "number" && state.usage.edits > 0 ? state.usage.edits : 0;
     const usageText = opens > 0 && edits > 0 ? t("usageRecapBoth", { opens, edits }) : opens > 0 ? t("usageRecapOpens", { opens }) : edits > 0 ? t("usageRecapEdits", { edits }) : "";
@@ -1993,13 +2263,14 @@ async function createPro(host, ui, showToast2, options = {}) {
     upgradeSwitch.hidden = upgradeActions.hidden;
     upgradeAccount.hidden = upgradeActions.hidden;
     upgradeAccount.textContent = state.account || t("accountConnected");
+    syncShortPaywall();
     $(".upgrade-buy").hidden = buy.hidden && upgradeSignIn.hidden;
     updateModalAccessibility(accessible);
     if (accessible)
       offered = false;
     if (state.pro)
       closeUpgrade();
-    else if (!accessible && !offered) {
+    else if (!accessible && !offered && mayAutoOpen()) {
       offered = true;
       if (options.autoOpen !== false && dialog.hidden)
         openUpgrade();
@@ -2023,6 +2294,7 @@ async function createPro(host, ui, showToast2, options = {}) {
     const wasSignedIn = signedIn();
     const wasPro = state.pro;
     state = next;
+    newVersionView.show(next.newVersion);
     const pricingKey = next.pricing ? JSON.stringify(next.pricing) : void 0;
     if (next.pricing && pricingKey !== lastPricingKey) {
       lastPricingKey = pricingKey;
@@ -2156,7 +2428,7 @@ async function createPro(host, ui, showToast2, options = {}) {
 
 // ../../packages/kit-web/dist/markup.js
 var ACCOUNT_HTML = '    <div id="account">\n      <button id="pro" type="button" aria-expanded="false" aria-controls="account-panel" hidden>\n        <span class="account-avatar" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="5.5" r="2.6"/><path d="M3.2 13.4c.7-2.2 2.5-3.4 4.8-3.4s4.1 1.2 4.8 3.4"/></svg><span id="account-unread-dot" class="account-unread-dot" hidden></span></span>\n        <span id="account-badge"></span>\n      </button>\n      <section id="account-panel" aria-labelledby="account-heading" hidden>\n        <div class="account-identity">\n          <span class="account-avatar" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="5.5" r="2.6"/><path d="M3.2 13.4c.7-2.2 2.5-3.4 4.8-3.4s4.1 1.2 4.8 3.4"/></svg></span>\n          <div class="account-identity-meta">\n            <p id="account-text"></p>\n            <h2 id="account-heading" data-i18n="accountHeading"></h2>\n          </div>\n        </div>\n        <div class="account-plan">\n          <div id="account-plan-status" class="account-plan-status">\n            <div class="account-plan-head">\n              <span class="account-plan-dot" aria-hidden="true"></span>\n              <strong id="account-plan-title"></strong>\n            </div>\n            <p id="account-plan-detail"></p>\n            <p id="account-usage" class="account-usage" hidden></p>\n          </div>\n          <div id="account-perks" class="account-perks" hidden>\n            <div class="account-perks-head">\n              <span class="account-perks-label"><span class="pro-mini-badge">PRO</span><span data-i18n="proPerksTitle"></span></span>\n              <span class="account-perks-price" data-i18n="proPriceTag"></span>\n            </div>\n            <ul class="account-perks-list">%PERKS%\n            </ul>\n            <a id="account-product-page" class="product-showcase-link" href="https://www.zhiyuanv.com/software.html" target="_blank" rel="noopener noreferrer" data-i18n="productPageLink" hidden></a>\n          </div>\n        </div>\n        <div class="account-primary">\n          <button id="account-bind-email" class="buy" type="button" data-i18n="bindEmailBtn" hidden></button>\n          <button id="account-buy" class="buy" type="button" data-i18n="buyPro" hidden></button>\n          <button id="account-restore-apple" class="account-menu-item" type="button" data-i18n="restoreApple" hidden></button>\n          <button id="account-sign-in" class="buy" type="button" data-i18n="signIn" hidden></button>\n          <a id="account-buy-bundle" class="bundle-offer-link" href="https://www.zhiyuanv.com/notehandoff.html" target="_blank" rel="noopener noreferrer" data-i18n="buyBundle" hidden></a>\n        </div>\n        <div id="account-feedback-bar" class="account-feedback-bar" hidden>\n          <button id="account-feedback-btn" class="account-menu-item account-feedback-btn" type="button"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 3.8A1.3 1.3 0 0 1 3.8 2.5h8.4a1.3 1.3 0 0 1 1.3 1.3v5.6a1.3 1.3 0 0 1-1.3 1.3H6.4l-3.1 2.5v-2.5H3.8a1.3 1.3 0 0 1-1.3-1.3Z"/></svg><span data-i18n="feedbackMenu"></span><span id="account-feedback-unread" class="account-feedback-pill" hidden></span></button>\n        </div>\n        <div id="account-actions" class="account-actions" hidden>\n          <button id="switch-account" class="account-menu-item" type="button"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 2.5 13.5 5 11 7.5"/><path d="M2.5 5h11"/><path d="M5 13.5 2.5 11 5 8.5"/><path d="M13.5 11h-11"/></svg><span data-i18n="switchAccount"></span></button>\n          <button id="cancel-renewal" class="account-menu-item" type="button" hidden><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="M4.2 11.8 11.8 4.2"/></svg><span id="cancel-renewal-text"></span></button>\n          <button id="refund-order" class="account-menu-item danger" type="button" hidden><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8a5 5 0 1 0 1.4-3.5"/><path d="M3 2.5v3h3"/></svg><span id="refund-order-text"></span></button>\n          <button id="sign-out" class="account-menu-item danger" type="button"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v8.4c0 .72.58 1.3 1.3 1.3H6"/><path d="M10.5 11 13.5 8l-3-3"/><path d="M13.5 8H6.5"/></svg><span data-i18n="signOut"></span></button>\n        </div>\n        <div id="account-phone-slot"></div>\n        <p id="account-message" class="billing-message" role="status" hidden></p>\n      </section>\n    </div>\n';
-var DIALOGS_HTML = '  <div id="upgrade" hidden>\n    <div class="upgrade-card" role="dialog" aria-modal="true" aria-labelledby="upgrade-title">\n      <button class="upgrade-close" data-i18n-title="close">\xD7</button>\n      <div class="upgrade-head">\n        <span class="pro-pill">PRO</span>\n        <h2 id="upgrade-title" data-i18n="proTitle"></h2>\n      </div>\n      <p class="upgrade-sub" data-i18n="proSubtitle"></p>\n      <p id="trial-status" hidden></p>\n      <p id="trial-expired-message" data-i18n="trialExpired" hidden></p>\n      <p id="upgrade-usage" class="upgrade-usage" hidden></p>\n      <p class="upgrade-locked" hidden></p>\n      <p id="upgrade-account" hidden></p>\n      <ul class="upgrade-features"></ul>\n      <a id="upgrade-product-page" class="product-showcase-link" href="https://www.zhiyuanv.com/software.html" target="_blank" rel="noopener noreferrer" data-i18n="productPageLink" hidden></a>\n      <div class="upgrade-buy">\n        <button id="buy-pro" class="buy" type="button" data-i18n="buyPro" hidden></button>\n        <button id="upgrade-sign-in" class="buy" type="button" data-i18n="signIn" hidden></button>\n        <button id="restore-apple" class="link-btn" type="button" data-i18n="restoreApple" hidden></button>\n        <a id="buy-bundle" class="bundle-offer-link" href="https://www.zhiyuanv.com/notehandoff.html" target="_blank" rel="noopener noreferrer" data-i18n="buyBundle" hidden></a>\n      </div>\n      <div id="upgrade-account-actions" class="account-actions" hidden>\n        <button id="upgrade-switch-account" class="link-btn" type="button" data-i18n="switchAccount"></button>\n        <button id="upgrade-sign-out" class="link-btn danger" type="button" data-i18n="signOut"></button>\n      </div>\n      <div id="upgrade-phone-slot"></div>\n      <p id="checkout-msg" class="billing-message" role="status" hidden></p>\n      <div id="upgrade-fallback-wrap" class="upgrade-fallback-wrap" hidden>\n        <button id="upgrade-fallback-btn" type="button" class="link-btn upgrade-fallback-link"></button>\n      </div>\n      <div id="upgrade-feedback-wrap" class="upgrade-feedback-wrap" hidden>\n        <button id="upgrade-feedback-btn" type="button" class="link-btn upgrade-feedback-link" data-i18n="paywallFeedback"></button>\n      </div>\n    </div>\n  </div>\n\n  <div id="yunfan-feedback" hidden>\n    <div class="yf-fb-card" role="dialog" aria-modal="true" aria-labelledby="yunfan-feedback-title">\n      <div class="yf-fb-head">\n        <h2 id="yunfan-feedback-title" data-i18n="feedbackTitle"></h2>\n        <div class="yf-fb-tabs" role="tablist">\n          <button id="yf-fb-tab-compose" type="button" role="tab" aria-selected="true" class="yf-fb-tab is-active" data-i18n="feedbackTabCompose"></button>\n          <button id="yf-fb-tab-mine" type="button" role="tab" aria-selected="false" class="yf-fb-tab"><span data-i18n="feedbackTabMine"></span><span id="yf-fb-mine-badge" class="account-feedback-pill" hidden></span></button>\n        </div>\n        <button id="yf-fb-close" type="button" class="upgrade-close" data-i18n-title="close" aria-label="Close">\xD7</button>\n      </div>\n      <form id="yf-fb-compose-pane" class="yf-fb-body">\n        <div class="yf-fb-cats" role="radiogroup">\n          <button type="button" class="yf-fb-cat is-active" data-fb-cat="bug" data-i18n="feedbackCatBug"></button>\n          <button type="button" class="yf-fb-cat" data-fb-cat="feature" data-i18n="feedbackCatFeature"></button>\n          <button type="button" class="yf-fb-cat" data-fb-cat="billing" data-i18n="feedbackCatBilling"></button>\n          <button type="button" class="yf-fb-cat" data-fb-cat="ux" data-i18n="feedbackCatUx"></button>\n        </div>\n        <div id="yf-fb-dropzone" class="yf-fb-dropzone">\n          <textarea id="yf-fb-content" rows="4" maxlength="4000" data-i18n-placeholder="feedbackPlaceholder"></textarea>\n          <div class="yf-fb-media-bar">\n            <div id="yf-fb-thumbs" class="yf-fb-thumbs"></div>\n            <button id="yf-fb-add-img" type="button" class="yf-fb-add-img"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="1.8"/><circle cx="5.6" cy="6" r="1.1"/><path d="m2.5 11.5 3.4-3.2 2.6 2.4 2.1-1.9 2.9 2.7"/></svg><span data-i18n="feedbackAddImage"></span></button>\n            <input id="yf-fb-file" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>\n          </div>\n        </div>\n        <div id="yf-fb-contact-field" class="yf-fb-field">\n          <label for="yf-fb-contact" data-i18n="feedbackContactLabel"></label>\n          <input id="yf-fb-contact" type="text" maxlength="200" data-i18n-placeholder="feedbackContactPlaceholder">\n        </div>\n        <p id="yf-fb-contact-signed" class="yf-fb-note" hidden></p>\n        <p class="yf-fb-note" data-i18n="feedbackEnvNote"></p>\n        <p id="yf-fb-status" class="billing-message" role="status" hidden></p>\n        <button id="yf-fb-submit" type="submit" class="buy" data-i18n="feedbackSubmit"></button>\n      </form>\n      <div id="yf-fb-mine-pane" class="yf-fb-body" hidden>\n        <div id="yf-fb-mine-list" class="yf-fb-list"></div>\n        <div id="yf-fb-thread-view" class="yf-fb-thread-view" hidden>\n          <button id="yf-fb-back" type="button" class="link-btn yf-fb-back" data-i18n="feedbackBackToList"></button>\n          <div id="yf-fb-thread-msgs" class="yf-fb-msgs"></div>\n          <form id="yf-fb-reply-form" class="yf-fb-reply-form">\n            <textarea id="yf-fb-reply-text" rows="2" maxlength="4000" data-i18n-placeholder="feedbackReplyPlaceholder"></textarea>\n            <div class="yf-fb-media-bar">\n              <div id="yf-fb-reply-thumbs" class="yf-fb-thumbs"></div>\n              <button id="yf-fb-reply-add-img" type="button" class="yf-fb-add-img"><span data-i18n="feedbackAddImage"></span></button>\n              <input id="yf-fb-reply-file" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>\n              <button id="yf-fb-reply-submit" type="submit" class="buy yf-fb-reply-btn" data-i18n="feedbackReplySend"></button>\n            </div>\n            <p id="yf-fb-reply-status" class="billing-message" role="status" hidden></p>\n          </form>\n        </div>\n      </div>\n    </div>\n    <div id="yf-fb-zoom" class="yf-fb-zoom" hidden>\n      <img id="yf-fb-zoom-img" alt="">\n    </div>\n  </div>\n\n  <aside id="yunfan-review-banner" class="yf-review-banner" role="status" hidden>\n    <span class="yf-review-ask" data-i18n="reviewBannerAsk"></span>\n    <div class="yf-review-actions">\n      <button id="yf-rev-good" type="button" class="yf-rev-btn yf-rev-btn--good" data-i18n="reviewBannerGood"></button>\n      <button id="yf-rev-feedback" type="button" class="yf-rev-btn" data-i18n="reviewBannerFeedback"></button>\n      <button id="yf-rev-close" type="button" class="yf-rev-close" data-i18n-title="close" aria-label="Close">\xD7</button>\n    </div>\n  </aside>\n\n  <template id="phone-sign-in-template">\n    <form class="phone-sign-in" aria-labelledby="phone-sign-in-title">\n      <div class="phone-sign-in-head">\n        <div class="phone-sign-in-brand">\n          <span class="phone-sign-in-badge" aria-hidden="true">\n            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="1.8" y="3.2" width="12.4" height="9.6" rx="2"/><path d="m2.5 4.4 5.5 4 5.5-4"/></svg>\n          </span>\n          <div>\n            <h3 id="phone-sign-in-title" data-i18n="phoneSignIn"></h3>\n            <p class="phone-sign-in-sub" data-i18n="phoneSignInSub"></p>\n          </div>\n        </div>\n        <button id="cancel-phone-sign-in" type="button" class="phone-sign-in-close" data-i18n-title="close" aria-label="Close">\n          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4.2 4.2l7.6 7.6M11.8 4.2l-7.6 7.6"/></svg>\n        </button>\n      </div>\n      <div class="phone-field">\n        <label for="sign-in-phone" data-i18n="phoneNumber"></label>\n        <div class="phone-code-row phone-email-row">\n          <svg class="phone-input-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.8" y="3.2" width="12.4" height="9.6" rx="1.8"/><path d="m2.4 4.2 5.6 4.2 5.6-4.2"/></svg>\n          <input id="sign-in-phone" type="text" inputmode="email" autocomplete="email" maxlength="254" required data-i18n-placeholder="phonePlaceholder">\n          <button id="send-phone-code" type="button"></button>\n        </div>\n      </div>\n      <div class="phone-field">\n        <label for="sign-in-code" data-i18n="phoneCode"></label>\n        <input id="sign-in-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" required data-i18n-placeholder="phoneCodePlaceholder">\n      </div>\n      <div id="wechat-tx-field" class="phone-field" hidden>\n        <label for="sign-in-wechat-tx" data-i18n="wechatTxLabel"></label>\n        <input id="sign-in-wechat-tx" type="text" autocomplete="off" maxlength="64" data-i18n-placeholder="wechatTxPlaceholder">\n      </div>\n      <p id="phone-sign-in-status" class="billing-message" role="status" aria-live="polite" hidden></p>\n      <button class="buy" type="submit" data-i18n="phoneVerifySubmit"></button>\n      <button id="toggle-wechat-tx" type="button" class="link-btn phone-wechat-tx-toggle" data-i18n="wechatTxToggle" hidden></button>\n      <p class="phone-sign-in-hint" data-i18n="phoneSignInHint"></p>\n    </form>\n  </template>\n\n  <template id="wechat-pay-template">\n    <section class="wechat-pay" aria-labelledby="wechat-pay-title">\n      <div class="wechat-pay-head">\n        <div class="wechat-pay-brand">\n          <span class="wechat-pay-icon" aria-hidden="true">\n            <svg width="16" height="16" viewBox="0 0 20 20" fill="none"><path d="M10 1.8 3.2 4.6v4.9c0 4.4 2.9 7.8 6.8 8.7 3.9-.9 6.8-4.3 6.8-8.7V4.6L10 1.8Z" fill="currentColor" fill-opacity=".18" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="m7.2 10.1 2 2 3.8-3.9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>\n          </span>\n          <div>\n            <h3 id="wechat-pay-title" data-i18n="wechatPayTitle"></h3>\n            <p class="wechat-pay-sub" data-i18n="wechatPaySub"></p>\n          </div>\n        </div>\n        <button id="close-wechat-pay" type="button" class="phone-sign-in-close" data-i18n-title="close" aria-label="Close">\n          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4.2 4.2l7.6 7.6M11.8 4.2l-7.6 7.6"/></svg>\n        </button>\n      </div>\n      <div class="wechat-pay-meta">\n        <div class="wechat-pay-meta-info">\n          <span class="wechat-pay-product"><span class="pro-mini-badge">PRO</span><span data-i18n="wechatPayProduct"></span></span>\n          <span id="wechat-pay-account" class="wechat-pay-account" hidden></span>\n        </div>\n        <strong id="wechat-pay-amount" class="wechat-pay-amount"></strong>\n      </div>\n      <div id="wechat-pay-stage" class="wechat-pay-stage">\n        <img id="wechat-pay-qr" width="168" height="168" alt="WeChat Pay QR code">\n        <div id="wechat-pay-expired" class="wechat-pay-expired" hidden>\n          <span data-i18n="wechatPayExpired"></span>\n          <button id="refresh-wechat-pay" type="button" class="wechat-refresh-btn" data-i18n="wechatPayRefresh"></button>\n        </div>\n      </div>\n      <div id="card-pay-stage" class="card-pay-stage" hidden>\n        <button id="card-pay-btn" type="button" class="buy" data-i18n="cardPayBtn"></button>\n      </div>\n      <div class="wechat-pay-status">\n        <span class="wechat-pay-dot" aria-hidden="true"></span>\n        <span id="wechat-pay-expires"></span>\n      </div>\n      <p class="wechat-pay-note" data-i18n="wechatPayNote"></p>\n      <button id="wechat-pay-sign-in" type="button" class="link-btn wechat-pay-sign-in" data-i18n="wechatPayExistingSignIn" hidden></button>\n    </section>\n  </template>';
+var DIALOGS_HTML = '  <div id="upgrade" hidden>\n    <div class="upgrade-card" role="dialog" aria-modal="true" aria-labelledby="upgrade-title">\n      <button class="upgrade-close" data-i18n-title="close">\xD7</button>\n      <div class="upgrade-head">\n        <span class="pro-pill">PRO</span>\n        <h2 id="upgrade-title" data-i18n="proTitle"></h2>\n      </div>\n      <p class="upgrade-sub" data-i18n="proSubtitle"></p>\n      <p id="trial-status" hidden></p>\n      <p id="trial-expired-message" data-i18n="trialExpired" hidden></p>\n      <p id="upgrade-usage" class="upgrade-usage" hidden></p>\n      <p class="upgrade-locked" hidden></p>\n      <p id="upgrade-account" hidden></p>\n      <ul class="upgrade-features"></ul>\n      <a id="upgrade-product-page" class="product-showcase-link" href="https://www.zhiyuanv.com/software.html" target="_blank" rel="noopener noreferrer" data-i18n="productPageLink" hidden></a>\n      <div class="upgrade-buy">\n        <button id="buy-pro" class="buy" type="button" data-i18n="buyPro" hidden></button>\n        <button id="upgrade-sign-in" class="buy" type="button" data-i18n="signIn" hidden></button>\n        <button id="restore-apple" class="link-btn" type="button" data-i18n="restoreApple" hidden></button>\n        <a id="buy-bundle" class="bundle-offer-link" href="https://www.zhiyuanv.com/notehandoff.html" target="_blank" rel="noopener noreferrer" data-i18n="buyBundle" hidden></a>\n      </div>\n      <div id="upgrade-account-actions" class="account-actions" hidden>\n        <button id="upgrade-switch-account" class="link-btn" type="button" data-i18n="switchAccount"></button>\n        <button id="upgrade-sign-out" class="link-btn danger" type="button" data-i18n="signOut"></button>\n      </div>\n      <div id="upgrade-phone-slot"></div>\n      <p id="checkout-msg" class="billing-message" role="status" hidden></p>\n      <div id="upgrade-fallback-wrap" class="upgrade-fallback-wrap" hidden>\n        <button id="upgrade-fallback-btn" type="button" class="link-btn upgrade-fallback-link"></button>\n      </div>\n      <div id="upgrade-feedback-wrap" class="upgrade-feedback-wrap" hidden>\n        <button id="upgrade-feedback-btn" type="button" class="link-btn upgrade-feedback-link" data-i18n="paywallFeedback"></button>\n      </div>\n    </div>\n  </div>\n\n  <div id="yunfan-feedback" hidden>\n    <div class="yf-fb-card" role="dialog" aria-modal="true" aria-labelledby="yunfan-feedback-title">\n      <div class="yf-fb-head">\n        <h2 id="yunfan-feedback-title" data-i18n="feedbackTitle"></h2>\n        <div class="yf-fb-tabs" role="tablist">\n          <button id="yf-fb-tab-compose" type="button" role="tab" aria-selected="true" class="yf-fb-tab is-active" data-i18n="feedbackTabCompose"></button>\n          <button id="yf-fb-tab-mine" type="button" role="tab" aria-selected="false" class="yf-fb-tab"><span data-i18n="feedbackTabMine"></span><span id="yf-fb-mine-badge" class="account-feedback-pill" hidden></span></button>\n        </div>\n        <button id="yf-fb-close" type="button" class="upgrade-close" data-i18n-title="close" aria-label="Close">\xD7</button>\n      </div>\n      <form id="yf-fb-compose-pane" class="yf-fb-body">\n        <div class="yf-fb-cats" role="radiogroup">\n          <button type="button" class="yf-fb-cat is-active" data-fb-cat="bug" data-i18n="feedbackCatBug"></button>\n          <button type="button" class="yf-fb-cat" data-fb-cat="feature" data-i18n="feedbackCatFeature"></button>\n          <button type="button" class="yf-fb-cat" data-fb-cat="billing" data-i18n="feedbackCatBilling"></button>\n          <button type="button" class="yf-fb-cat" data-fb-cat="ux" data-i18n="feedbackCatUx"></button>\n        </div>\n        <div id="yf-fb-dropzone" class="yf-fb-dropzone">\n          <textarea id="yf-fb-content" rows="4" maxlength="4000" data-i18n-placeholder="feedbackPlaceholder"></textarea>\n          <div class="yf-fb-media-bar">\n            <div id="yf-fb-thumbs" class="yf-fb-thumbs"></div>\n            <button id="yf-fb-add-img" type="button" class="yf-fb-add-img"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="1.8"/><circle cx="5.6" cy="6" r="1.1"/><path d="m2.5 11.5 3.4-3.2 2.6 2.4 2.1-1.9 2.9 2.7"/></svg><span data-i18n="feedbackAddImage"></span></button>\n            <input id="yf-fb-file" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>\n          </div>\n        </div>\n        <div id="yf-fb-contact-field" class="yf-fb-field">\n          <label for="yf-fb-contact" data-i18n="feedbackContactLabel"></label>\n          <input id="yf-fb-contact" type="text" maxlength="200" data-i18n-placeholder="feedbackContactPlaceholder">\n        </div>\n        <p id="yf-fb-contact-signed" class="yf-fb-note" hidden></p>\n        <p class="yf-fb-note" data-i18n="feedbackEnvNote"></p>\n        <p id="yf-fb-status" class="billing-message" role="status" hidden></p>\n        <button id="yf-fb-submit" type="submit" class="buy" data-i18n="feedbackSubmit"></button>\n      </form>\n      <div id="yf-fb-mine-pane" class="yf-fb-body" hidden>\n        <div id="yf-fb-mine-list" class="yf-fb-list"></div>\n        <div id="yf-fb-thread-view" class="yf-fb-thread-view" hidden>\n          <button id="yf-fb-back" type="button" class="link-btn yf-fb-back" data-i18n="feedbackBackToList"></button>\n          <div id="yf-fb-thread-msgs" class="yf-fb-msgs"></div>\n          <form id="yf-fb-reply-form" class="yf-fb-reply-form">\n            <textarea id="yf-fb-reply-text" rows="2" maxlength="4000" data-i18n-placeholder="feedbackReplyPlaceholder"></textarea>\n            <div class="yf-fb-media-bar">\n              <div id="yf-fb-reply-thumbs" class="yf-fb-thumbs"></div>\n              <button id="yf-fb-reply-add-img" type="button" class="yf-fb-add-img"><span data-i18n="feedbackAddImage"></span></button>\n              <input id="yf-fb-reply-file" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>\n              <button id="yf-fb-reply-submit" type="submit" class="buy yf-fb-reply-btn" data-i18n="feedbackReplySend"></button>\n            </div>\n            <p id="yf-fb-reply-status" class="billing-message" role="status" hidden></p>\n          </form>\n        </div>\n      </div>\n    </div>\n    <div id="yf-fb-zoom" class="yf-fb-zoom" hidden>\n      <img id="yf-fb-zoom-img" alt="">\n    </div>\n  </div>\n\n  <aside id="yunfan-review-banner" class="yf-review-banner" role="status" hidden>\n    <span class="yf-review-ask" data-i18n="reviewBannerAsk"></span>\n    <div class="yf-review-actions">\n      <button id="yf-rev-good" type="button" class="yf-rev-btn yf-rev-btn--good" data-i18n="reviewBannerGood"></button>\n      <button id="yf-rev-feedback" type="button" class="yf-rev-btn" data-i18n="reviewBannerFeedback"></button>\n      <button id="yf-rev-close" type="button" class="yf-rev-close" data-i18n-title="close" aria-label="Close">\xD7</button>\n    </div>\n  </aside>\n\n  <template id="phone-sign-in-template">\n    <form class="phone-sign-in" aria-labelledby="phone-sign-in-title">\n      <div class="phone-sign-in-head">\n        <div class="phone-sign-in-brand">\n          <span class="phone-sign-in-badge" aria-hidden="true">\n            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="1.8" y="3.2" width="12.4" height="9.6" rx="2"/><path d="m2.5 4.4 5.5 4 5.5-4"/></svg>\n          </span>\n          <div>\n            <h3 id="phone-sign-in-title" data-i18n="phoneSignIn"></h3>\n            <p class="phone-sign-in-sub" data-i18n="phoneSignInSub"></p>\n          </div>\n        </div>\n        <button id="cancel-phone-sign-in" type="button" class="phone-sign-in-close" data-i18n-title="close" aria-label="Close">\n          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4.2 4.2l7.6 7.6M11.8 4.2l-7.6 7.6"/></svg>\n        </button>\n      </div>\n      <div class="phone-field">\n        <label for="sign-in-phone" data-i18n="phoneNumber"></label>\n        <div class="phone-code-row phone-email-row">\n          <svg class="phone-input-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.8" y="3.2" width="12.4" height="9.6" rx="1.8"/><path d="m2.4 4.2 5.6 4.2 5.6-4.2"/></svg>\n          <input id="sign-in-phone" type="text" inputmode="email" autocomplete="email" maxlength="254" required data-i18n-placeholder="phonePlaceholder">\n          <button id="send-phone-code" type="button"></button>\n        </div>\n      </div>\n      <div class="phone-field">\n        <label for="sign-in-code" data-i18n="phoneCode"></label>\n        <input id="sign-in-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" required data-i18n-placeholder="phoneCodePlaceholder">\n      </div>\n      <div id="wechat-tx-field" class="phone-field" hidden>\n        <label for="sign-in-wechat-tx" data-i18n="wechatTxLabel"></label>\n        <input id="sign-in-wechat-tx" type="text" autocomplete="off" maxlength="64" data-i18n-placeholder="wechatTxPlaceholder">\n      </div>\n      <p id="phone-sign-in-status" class="billing-message" role="status" aria-live="polite" hidden></p>\n      <button class="buy" type="submit" data-i18n="phoneVerifySubmit"></button>\n      <button id="toggle-wechat-tx" type="button" class="link-btn phone-wechat-tx-toggle" data-i18n="wechatTxToggle" hidden></button>\n      <p class="phone-sign-in-hint" data-i18n="phoneSignInHint"></p>\n    </form>\n  </template>\n\n  <template id="wechat-pay-template">\n    <section class="wechat-pay" aria-labelledby="wechat-pay-title">\n      <div class="wechat-pay-head">\n        <div class="wechat-pay-brand">\n          <span class="wechat-pay-icon" aria-hidden="true">\n            <svg width="16" height="16" viewBox="0 0 20 20" fill="none"><path d="M10 1.8 3.2 4.6v4.9c0 4.4 2.9 7.8 6.8 8.7 3.9-.9 6.8-4.3 6.8-8.7V4.6L10 1.8Z" fill="currentColor" fill-opacity=".18" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="m7.2 10.1 2 2 3.8-3.9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>\n          </span>\n          <div>\n            <h3 id="wechat-pay-title" data-i18n="wechatPayTitle"></h3>\n            <p class="wechat-pay-sub" data-i18n="wechatPaySub"></p>\n          </div>\n        </div>\n        <button id="close-wechat-pay" type="button" class="phone-sign-in-close" data-i18n-title="close" aria-label="Close">\n          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4.2 4.2l7.6 7.6M11.8 4.2l-7.6 7.6"/></svg>\n        </button>\n      </div>\n      <div class="wechat-pay-meta">\n        <div class="wechat-pay-meta-info">\n          <span class="wechat-pay-product"><span class="pro-mini-badge">PRO</span><span data-i18n="wechatPayProduct"></span></span>\n          <span id="wechat-pay-account" class="wechat-pay-account" hidden></span>\n        </div>\n        <strong id="wechat-pay-amount" class="wechat-pay-amount"></strong>\n      </div>\n      <div id="wechat-pay-stage" class="wechat-pay-stage">\n        <img id="wechat-pay-qr" width="168" height="168" alt="WeChat Pay QR code">\n        <div id="wechat-pay-expired" class="wechat-pay-expired" hidden>\n          <span data-i18n="wechatPayExpired"></span>\n          <button id="refresh-wechat-pay" type="button" class="wechat-refresh-btn" data-i18n="wechatPayRefresh"></button>\n        </div>\n      </div>\n      <div id="card-pay-stage" class="card-pay-stage" hidden>\n        <p id="card-pay-loading" class="card-pay-loading" role="status" hidden></p>\n        <div id="card-pay-form" class="card-pay-form"></div>\n        <button id="card-pay-btn" type="button" class="buy" data-i18n="cardPayBtn"></button>\n      </div>\n      <div class="wechat-pay-status">\n        <span class="wechat-pay-dot" aria-hidden="true"></span>\n        <span id="wechat-pay-expires"></span>\n      </div>\n      <p class="wechat-pay-note" data-i18n="wechatPayNote"></p>\n      <button id="wechat-pay-sign-in" type="button" class="link-btn wechat-pay-sign-in" data-i18n="wechatPayExistingSignIn" hidden></button>\n    </section>\n  </template>';
 function nodesAfter(parent, before) {
   const nodes = [];
   for (let node = before ? before.nextSibling : parent.firstChild; node; node = node.nextSibling)
@@ -2193,7 +2465,21 @@ var TEMPLATES = {
     "productPageLink": "\u{1F310} \u67E5\u770B %APP% \u5B98\u7F51\u5B8C\u6574\u529F\u80FD\u6F14\u793A\u4E0E\u5BA2\u6237\u7AEF\u4E0B\u8F7D\xA0\u2192",
     "buyPro": "\u5F00\u901A Pro\uFF08%PRICE%%PER%%TRIAL_OFFER%\uFF09",
     "cardComingSoon": "\u6D77\u5916\u94F6\u884C\u5361\u652F\u4ED8\u5373\u5C06\u4E0A\u7EBF\u3002",
-    "cardPayBtn": "\u524D\u5F80\u5B89\u5168\u7ED3\u8D26\u9875\u4ED8\u6B3E",
+    "cardPayBtn": "\u5728\u6D4F\u89C8\u5668\u4E2D\u4ED8\u6B3E \u2197",
+    "newVersionTitle": "%APP% \u6709\u65B0\u7248 {version}",
+    "newVersion.harness": "\u5173\u6389\u8FD9\u4E2A\u9762\u677F\uFF0C\u51E0\u5206\u949F\u5185\u4F1A\u81EA\u52A8\u6362\u6210\u65B0\u7248\u3002\u6CA1\u6709\u6362\u7684\u8BDD\uFF0C\u5230 Harness \u7684\u201C\u8BBE\u7F6E \u2192 \u63D2\u4EF6\u201D\u91CC\u66F4\u65B0\u3002",
+    "newVersion.command": "\u5728\u7EC8\u7AEF\u8FD0\u884C\u4E0B\u9762\u7684\u547D\u4EE4\uFF0C\u518D\u91CD\u542F\u5E94\u7528\uFF1A",
+    "newVersion.market": "\u5230\u8FD9\u4E2A\u5E94\u7528\u7684\u63D2\u4EF6\u5E02\u573A\u91CC\u66F4\u65B0\u3002",
+    "newVersion.reinstall": "\u4E0B\u8F7D\u65B0\u7248\u91CD\u65B0\u5B89\u88C5\uFF0C\u767B\u5F55\u548C\u6570\u636E\u90FD\u4F1A\u4FDD\u7559\u3002",
+    "newVersionCopy": "\u590D\u5236\u547D\u4EE4",
+    "newVersionCopied": "\u5DF2\u590D\u5236",
+    "newVersionDownload": "\u4E0B\u8F7D\u65B0\u7248 \u2197",
+    "newVersionClose": "\u5173\u95ED\u63D0\u793A",
+    "cardPayBrowser": "\u8868\u5355\u6CA1\u6709\u663E\u793A\uFF1F\u5728\u6D4F\u89C8\u5668\u4E2D\u4ED8\u6B3E \u2197",
+    "cardPayLoading": "\u6B63\u5728\u8F7D\u5165\u5237\u5361\u8868\u5355\u2026",
+    "cardPayConfirming": "\u5DF2\u4ED8\u6B3E\uFF0C\u6B63\u5728\u89E3\u9501 Pro\u2026",
+    "cardPayBank": "\u524D\u5F80\u53D1\u5361\u94F6\u884C\u9A8C\u8BC1 \u2197",
+    "cardPayBankWaiting": "\u8BF7\u5728\u6D4F\u89C8\u5668\u4E2D\u5B8C\u6210\u94F6\u884C\u9A8C\u8BC1\uFF0C\u5B8C\u6210\u540E\u8FD9\u91CC\u81EA\u52A8\u89E3\u9501",
     "cardPaySub": "\u652F\u4ED8\u5B8C\u6210\u540E\u5F53\u524D\u9762\u677F\u81EA\u52A8\u89E3\u9501 Pro",
     "cardPayTitle": "\u5B89\u5168\u94F6\u884C\u5361\u7ED3\u8D26",
     "cardPayWaiting": "\u7B49\u5F85\u652F\u4ED8\u786E\u8BA4\uFF0C\u5B8C\u6210\u540E\u81EA\u52A8\u89E3\u9501\u2026",
@@ -2298,6 +2584,10 @@ var TEMPLATES = {
     "applePerkUpdates": "\u4E00\u6B21\u4E70\u65AD\u6C38\u4E45\u514D\u8D39\u5347\u7EA7 \xB7 Apple \u5B98\u65B9\u6536\u6B3E\u4E0E\u552E\u540E\u4FDD\u969C",
     "feedbackMenu": "\u610F\u89C1\u53CD\u9988 / \u62A5 Bug",
     "feedbackUnreadPill": "{count} \u6761\u65B0\u56DE\u590D",
+    "paywallQuotaGone": "{total} \u6B21\u514D\u8D39\u4F7F\u7528\u5DF2\u7528\u5B8C\uFF0C\u5F00\u901A Pro \u540E\u7EE7\u7EED\u4F7F\u7528\u3002",
+    "paywallAssure": "\u5FAE\u4FE1\u626B\u7801\u4ED8\u6B3E\uFF0C\u65E0\u9700\u6CE8\u518C%REFUND_SUB%",
+    "paywallMore": "\u67E5\u770B\u5168\u90E8 {count} \u9879 Pro \u529F\u80FD",
+    "paywallLess": "\u6536\u8D77",
     "paywallFeedback": "\u8BD5\u7528\u9047\u5230\u95EE\u9898\u6216\u6709\u529F\u80FD\u5EFA\u8BAE\uFF1F\u76F4\u63A5\u544A\u8BC9\u5F00\u53D1\u8005 \u203A",
     "feedbackTitle": "%APP% \u610F\u89C1\u53CD\u9988",
     "feedbackTabCompose": "\u5199\u53CD\u9988",
@@ -2332,14 +2622,14 @@ var TEMPLATES = {
     "reviewBannerGood": "\u{1F44D} \u5F88\u68D2\uFF0C\u53BB\u597D\u8BC4",
     "reviewBannerFeedback": "\u{1F4AC} \u6709\u69FD\u70B9 / \u63D0\u5EFA\u8BAE",
     "bindEmailBtn": "\u7ED1\u5B9A\u8DE8\u7AEF\u540C\u6B65\u90AE\u7BB1\uFF08\u9632\u6362\u673A\u4E22\u5931\uFF09",
-    "bindEmailBadge": "\u5FAE\u4FE1\u514D\u767B\u5DF2\u6FC0\u6D3B",
+    "bindEmailBadge": "Pro \u5DF2\u6FC0\u6D3B \xB7 \u7A7A\u95F2\u65F6\u8BF7\u7ED1\u5B9A\u90AE\u7BB1",
     "bindEmailTitle": "\u7ED1\u5B9A\u8DE8\u7AEF\u540C\u6B65\u90AE\u7BB1",
-    "bindEmailSub": "\u9A8C\u8BC1\u540E\uFF0C\u5F53\u524D\u5FAE\u4FE1\u5F00\u901A\u7684 Pro \u6743\u76CA\u5C06\u5173\u8054\u81F3\u8BE5\u90AE\u7BB1\uFF0C\u6362\u7535\u8111\u6216\u591A\u7AEF\u53EF\u4E00\u952E\u6062\u590D",
+    "bindEmailSub": "\u9A8C\u8BC1\u540E\uFF0C\u5F53\u524D\u5DF2\u5F00\u901A\u7684 Pro \u6743\u76CA\u5C06\u5173\u8054\u81F3\u8BE5\u90AE\u7BB1\uFF0C\u6362\u7535\u8111\u6216\u591A\u7AEF\u53EF\u4E00\u952E\u6062\u590D",
     "bindEmailSubmit": "\u9A8C\u8BC1\u5E76\u7ED1\u5B9A\u90AE\u7BB1",
     "bindEmailUnlockedToast": "\u2713 %APP% Pro \u5DF2\u89E3\u9501\uFF01\u5EFA\u8BAE\u987A\u624B\u7ED1\u5B9A\u90AE\u7BB1\u4EE5\u4FBF\u591A\u53F0\u7535\u8111\u540C\u6B65",
     "bindEmailPlanNote": " \xB7 \u5EFA\u8BAE\u7ED1\u5B9A\u90AE\u7BB1\u4EE5\u4FBF\u6362\u7535\u8111\u540C\u6B65",
     "signOutUnboundConfirm": "\u672A\u7ED1\u90AE\u7BB1\uFF0C\u518D\u70B9\u786E\u8BA4\u9000\u51FA",
-    "signOutUnboundWarn": "\u5F53\u524D\u5FAE\u4FE1\u5F00\u901A\u7684 Pro \u5C1A\u672A\u7ED1\u5B9A\u8DE8\u7AEF\u90AE\u7BB1\uFF0C\u9000\u51FA\u540E\u672C\u673A\u9700\u51ED\u5FAE\u4FE1\u8D26\u5355\u8BE6\u60C5\u4E2D\u7684\u4EA4\u6613\u5355\u53F7\uFF0842000...\uFF09\u627E\u56DE\uFF1B\u5EFA\u8BAE\u5148\u70B9\u4E0A\u65B9\u300C\u7ED1\u5B9A\u8DE8\u7AEF\u540C\u6B65\u90AE\u7BB1\u300D\u3002",
+    "signOutUnboundWarn": "\u8BF7\u5148\u7ED1\u5B9A\u90AE\u7BB1\uFF0C\u518D\u9000\u51FA\uFF0C\u540E\u7EED\u4F7F\u7528\u90AE\u7BB1\u767B\u5F55\u3002",
     "wechatTxToggle": "\u672A\u7ED1\u90AE\u7BB1\uFF1F\u51ED\u5FAE\u4FE1\u652F\u4ED8\u8D26\u5355\u5355\u53F7\u627E\u56DE \u203A",
     "wechatTxToggleHide": "\u6536\u8D77\u5FAE\u4FE1\u652F\u4ED8\u5355\u53F7\u627E\u56DE",
     "wechatTxLabel": "\u5FAE\u4FE1\u652F\u4ED8\u4EA4\u6613\u5355\u53F7\uFF08\u5FAE\u4FE1 \u2192 \u6211 \u2192 \u670D\u52A1 \u2192 \u94B1\u5305 \u2192 \u8D26\u5355\u8BE6\u60C5\u4E2D 42000 \u5F00\u5934\u5355\u53F7\uFF09",
@@ -2376,7 +2666,21 @@ var TEMPLATES = {
     "productPageLink": "\u{1F310} Explore %APP% official showcase, docs & downloads\xA0\u2192",
     "buyPro": "Subscribe (%PRICE%%PER%%TRIAL_OFFER%)",
     "cardComingSoon": "International card checkout (%PRICE%) is coming soon.",
-    "cardPayBtn": "Continue to Secure Card Checkout \u2197",
+    "cardPayBtn": "Pay in your browser \u2197",
+    "newVersionTitle": "%APP% {version} is out",
+    "newVersion.harness": "Close this panel and it updates itself within a few minutes. If it does not, update it under Settings \u2192 Plugins in Harness.",
+    "newVersion.command": "Run this in a terminal, then restart the app:",
+    "newVersion.market": "Update it in this app's plugin market.",
+    "newVersion.reinstall": "Download the new version and install it again. Your sign-in and data stay.",
+    "newVersionCopy": "Copy command",
+    "newVersionCopied": "Copied",
+    "newVersionDownload": "Download \u2197",
+    "newVersionClose": "Dismiss",
+    "cardPayBrowser": "Form not showing? Pay in your browser \u2197",
+    "cardPayLoading": "Loading the card form\u2026",
+    "cardPayConfirming": "Payment received. Unlocking Pro\u2026",
+    "cardPayBank": "Continue to your bank's check \u2197",
+    "cardPayBankWaiting": "Finish your bank's check in the browser. Pro unlocks here by itself.",
     "cardPaySub": "%PRICE%%PER% \xB7 Unlocks Pro in this panel automatically",
     "cardPayTitle": "Secure Card Checkout (%PRICE%%PER%)",
     "cardPayWaiting": "Waiting for payment confirmation\u2026",
@@ -2481,6 +2785,10 @@ var TEMPLATES = {
     "applePerkUpdates": "Free lifetime upgrades \xB7 Official Apple App Store purchase protection",
     "feedbackMenu": "Send Feedback / Report Bug",
     "feedbackUnreadPill": "{count} new",
+    "paywallQuotaGone": "You've used all {total} free uses. Get Pro to continue.",
+    "paywallAssure": "Pay by card, no sign-up needed%REFUND_SUB%",
+    "paywallMore": "See all {count} Pro features",
+    "paywallLess": "Show less",
     "paywallFeedback": "Hit an issue or have a suggestion? Tell the developer \u203A",
     "feedbackTitle": "%APP% Feedback",
     "feedbackTabCompose": "Write",
@@ -2515,14 +2823,14 @@ var TEMPLATES = {
     "reviewBannerGood": "\u{1F44D} Love it, rate 5\u2605",
     "reviewBannerFeedback": "\u{1F4AC} Share feedback",
     "bindEmailBtn": "Link email for cross-device sync",
-    "bindEmailBadge": "WeChat Pro active",
+    "bindEmailBadge": "Pro active \xB7 link email later",
     "bindEmailTitle": "Link email for cross-device sync",
     "bindEmailSub": "Link your email so you can restore Pro on other computers anytime",
     "bindEmailSubmit": "Verify & Link Email",
     "bindEmailUnlockedToast": "\u2713 %APP% Pro unlocked! Link an email anytime to sync across devices",
     "bindEmailPlanNote": " \xB7 Link an email for multi-device sync",
     "signOutUnboundConfirm": "Unlinked \xB7 Click again to sign out",
-    "signOutUnboundWarn": "This WeChat Pro purchase has not linked an email yet. If you sign out now, you will need your 28-digit WeChat receipt ID (42000...) to restore access.",
+    "signOutUnboundWarn": "Link an email first, then sign out. You\u2019ll sign in with that email from now on.",
     "wechatTxToggle": "Paid via WeChat without email? Recover by transaction ID \u203A",
     "wechatTxToggleHide": "Hide WeChat transaction ID recovery",
     "wechatTxLabel": "WeChat Pay transaction ID (28-digit 42000... ID in your WeChat receipt)",
@@ -2565,12 +2873,14 @@ var USAGE_ENDED = {
 };
 var SUBSCRIPTION_TEMPLATES = {
   zh: {
+    paywallAssure: "\u5FAE\u4FE1\u626B\u7801\u4ED8\u6B3E\uFF0C\u65E0\u9700\u6CE8\u518C \xB7 %TRIAL_LEAD%\u6BCF\u6708\u81EA\u52A8\u7EED\u8D39\uFF0C\u53EF\u968F\u65F6\u53D6\u6D88",
     proRenewsOn: "\u4E0B\u6B21\u7EED\u8D39\uFF1A{date}",
     proEndsOn: "\u5DF2\u53D6\u6D88\u81EA\u52A8\u7EED\u8D39\uFF0C\u53EF\u7528\u5230 {date}",
     proTrialChargesOn: "\u514D\u8D39\u8BD5\u7528\u4E2D \xB7 {date} \u8D77\u81EA\u52A8\u6263\u8D39",
     proTrialEndsOn: "\u5DF2\u53D6\u6D88\u81EA\u52A8\u7EED\u8D39\uFF0C\u8BD5\u7528\u53EF\u7528\u5230 {date}"
   },
   en: {
+    paywallAssure: "Pay by card, no sign-up needed. %TRIAL_LEAD%Renews automatically until you cancel",
     proRenewsOn: "Renews on {date}",
     proEndsOn: "Renewal cancelled \xB7 access until {date}",
     proTrialChargesOn: "Free trial \xB7 first charge on {date}",
@@ -2597,6 +2907,7 @@ var NO_LOCAL_TRIAL_TEMPLATES = {
 };
 var LIFETIME_TEMPLATES = {
   zh: {
+    paywallAssure: "\u5FAE\u4FE1\u626B\u7801\u4ED8\u6B3E\uFF0C\u65E0\u9700\u6CE8\u518C%REFUND_SUB%",
     accountSignedOutSub: "\u7EC8\u8EAB\u4E70\u65AD \xB7 \u5168\u5E73\u53F0\u4E00\u8D26\u901A\u7528",
     buyPro: "\u5F00\u901A Pro\uFF08%PRICE% \u7EC8\u8EAB\u4E70\u65AD%REFUND_TAG%\uFF09",
     phoneSignInForPaySub: "\u9A8C\u8BC1\u901A\u8FC7\u540E\u7ACB\u5373\u663E\u793A\u5FAE\u4FE1\u652F\u4ED8\u4E8C\u7EF4\u7801",
@@ -2614,6 +2925,7 @@ var LIFETIME_TEMPLATES = {
     wechatPaySub: "\u5FAE\u4FE1\u626B\u4E00\u626B\u652F\u4ED8 \xB7 \u4ED8\u6B3E\u540E\u5373\u523B\u6C38\u4E45\u89E3\u9501"
   },
   en: {
+    paywallAssure: "Pay by card, no sign-up needed%REFUND_SUB%",
     accountSignedOutSub: "Lifetime access \xB7 Synced across all platforms",
     buyPro: "Unlock Pro (%PRICE% \xB7 Lifetime%REFUND_TAG%)",
     cardPaySub: "%PRICE% \xB7 Lifetime \xB7 Unlocks Pro in this panel automatically",
@@ -2656,12 +2968,13 @@ var PASS_WORDING_ZH = [
 ];
 var PASS_TEMPLATES = {
   zh: {
+    paywallAssure: "\u5FAE\u4FE1\u626B\u7801\u4ED8\u6B3E\uFF0C\u65E0\u9700\u6CE8\u518C \xB7 \u5230\u671F\u4E0D\u81EA\u52A8\u7EED\u8D39%REFUND_SUB%",
     accountSignedOutSub: "\u4E00\u6B21\u4ED8\u6B3E\u7528\u4E00\u5E74 \xB7 \u5168\u5E73\u53F0\u4E00\u8D26\u901A\u7528",
     phoneVerifyAndPay: "\u9A8C\u8BC1\u5E76\u7EE7\u7EED\uFF08%PRICE% / \u5E74\uFF09",
     proPriceTag: "%PRICE% / \u5E74",
     proSubtitle: "\u4E00\u6B21\u4ED8\u6B3E\u7528\u4E00\u5E74\uFF0C\u5230\u671F\u4E0D\u81EA\u52A8\u7EED\u8D39%REFUND_SUB%",
     proEndsOn: "\u6709\u6548\u671F\u81F3 {date} \xB7 \u5230\u671F\u4E0D\u81EA\u52A8\u7EED\u8D39",
-    bindEmailSub: "\u9A8C\u8BC1\u540E\uFF0C\u5F53\u524D\u5FAE\u4FE1\u5DF2\u8D2D\u7684 Pro \u5C06\u5173\u8054\u81F3\u8BE5\u90AE\u7BB1\uFF0C\u6362\u7535\u8111\u6216\u591A\u7AEF\u53EF\u4E00\u952E\u6062\u590D",
+    bindEmailSub: "\u9A8C\u8BC1\u540E\uFF0C\u5F53\u524D\u5DF2\u5F00\u901A\u7684 Pro \u5C06\u5173\u8054\u81F3\u8BE5\u90AE\u7BB1\uFF0C\u6362\u7535\u8111\u6216\u591A\u7AEF\u53EF\u4E00\u952E\u6062\u590D",
     bindEmailUnlockedToast: "\u2713 %APP% Pro \u5DF2\u89E3\u9501\uFF01\u5EFA\u8BAE\u987A\u624B\u7ED1\u5B9A\u90AE\u7BB1\u4EE5\u4FBF\u591A\u53F0\u7535\u8111\u540C\u6B65",
     wechatPayNote: "%PRICE% \u4E00\u5E74 \xB7 \u5230\u671F\u4E0D\u81EA\u52A8\u7EED\u8D39%REFUND_SUB%",
     wechatPayProduct: "%APP% Pro \u4E00\u5E74",
@@ -2809,13 +3122,66 @@ var EDITOR_OPEN_MESSAGE = "yunfan-open";
 function editorOpener() {
   if (typeof window === "undefined" || window.parent === window)
     return void 0;
-  const outer = window.location.ancestorOrigins?.[0];
+  const outer = window.location?.ancestorOrigins?.[0];
   if (!outer?.startsWith("vscode-webview://"))
     return void 0;
   return (url) => window.parent.postMessage({ type: EDITOR_OPEN_MESSAGE, url }, outer);
 }
+var EDITOR_COPY_MESSAGE = "yunfan-copy";
+var EDITOR_COPIED_MESSAGE = "yunfan-copied";
+async function copyText(text) {
+  const outer = typeof window === "undefined" || window.parent === window ? void 0 : window.location?.ancestorOrigins?.[0];
+  if (!outer?.startsWith("vscode-webview://"))
+    return navigator.clipboard.writeText(text);
+  return new Promise((resolve, reject) => {
+    const id = crypto.randomUUID();
+    const finish = (ok) => {
+      window.clearTimeout(timer);
+      window.removeEventListener("message", receive);
+      if (ok)
+        resolve();
+      else
+        reject(new Error("The editor did not copy the text"));
+    };
+    const receive = (event) => {
+      if (event.source === window.parent && event.data?.type === EDITOR_COPIED_MESSAGE && event.data.id === id)
+        finish(event.data.ok === true);
+    };
+    const timer = window.setTimeout(() => finish(false), 3e3);
+    window.addEventListener("message", receive);
+    window.parent.postMessage({ type: EDITOR_COPY_MESSAGE, id, text }, outer);
+  });
+}
+function followColorScheme(signal) {
+  const scheme = typeof window === "undefined" ? void 0 : window.matchMedia?.("(prefers-color-scheme: dark)");
+  if (!scheme)
+    return;
+  const apply = () => {
+    document.documentElement.classList.toggle("dark", scheme.matches);
+    document.documentElement.classList.toggle("light", !scheme.matches);
+  };
+  apply();
+  scheme.addEventListener?.("change", apply);
+  signal?.addEventListener("abort", () => scheme.removeEventListener?.("change", apply), { once: true });
+}
 
 // ../../packages/kit-web/dist/promo.js
+var LABELS = {
+  zh: { sponsored: "\u63A8\u5E7F", cta: "\u4E86\u89E3\u4E00\u4E0B", close: "\u5173\u95ED", more: "\u66F4\u591A", dismissApp: "\u4E0D\u518D\u63A8\u8350\u8FD9\u4E2A\u4EA7\u54C1" },
+  en: { sponsored: "Promoted", cta: "Take a look", close: "Close", more: "More", dismissApp: "Don't recommend this product" }
+};
+var pageLocale = () => /^zh/i.test(document.documentElement.lang || navigator.language || "") ? "zh" : "en";
+function promoLabels(locale = pageLocale()) {
+  return { ...LABELS[locale] };
+}
+function promoAnswer(raw) {
+  if (!raw || typeof raw !== "object")
+    return {};
+  const { item, retryInMs } = raw;
+  const wait = typeof retryInMs === "number" && Number.isFinite(retryInMs) && retryInMs > 0 ? Math.min(retryInMs, 12e4) : void 0;
+  return { ...item && typeof item === "object" && { item }, ...wait && { retryInMs: wait } };
+}
+var dismissAppLabel = () => LABELS[pageLocale()].dismissApp;
 function el(tag, className, text) {
   const node = document.createElement(tag);
   node.className = className;
@@ -2857,8 +3223,12 @@ function showPromo(parent, view) {
   }
   const body = el("div", "yf-promo-body");
   const head = el("div", "yf-promo-head");
-  head.append(el("span", "yf-promo-tag", labels.sponsored), el("strong", "yf-promo-title", item.title));
-  body.append(head, el("p", "yf-promo-text", item.body));
+  const title = el("strong", "yf-promo-title", item.title);
+  const text = el("p", "yf-promo-text", item.body);
+  title.title = item.title;
+  text.title = item.body;
+  head.append(el("span", "yf-promo-tag", labels.sponsored), title);
+  body.append(head, text);
   const actions = el("div", "yf-promo-actions");
   const go = el("button", "yf-promo-cta", item.cta || labels.cta);
   go.type = "button";
@@ -2886,20 +3256,18 @@ function showPromo(parent, view) {
     });
     menu.append(button);
   };
-  if (labels.dismissApp) {
-    entry(labels.dismissApp, () => {
-      view.onEvent("dismissed_app");
-      view.onNever("app");
-    });
-  }
-  entry(labels.never, () => {
-    view.onEvent("opted_out");
-    view.onNever("all");
+  entry(labels.dismissApp || dismissAppLabel(), () => {
+    view.onEvent("dismissed_app");
+    view.onNever?.("app");
   });
   const setMenu = (open, focus = false) => {
     menuOpen = open;
     menu.hidden = !open;
     more.setAttribute("aria-expanded", String(open));
+    if (open) {
+      const room = actions.clientWidth - menu.offsetWidth;
+      menu.style.left = `${Math.max(0, Math.min(more.offsetLeft, room))}px`;
+    }
     if (open)
       menu.querySelector("button")?.focus();
     else if (focus)
@@ -3100,8 +3468,6 @@ function createAccountHost(given) {
       await checkout("buy");
       return { status: "redirect", url: "about:blank" };
     }
-    if (options.autoOpenCardCheckout && result.status === "redirect")
-      openExternalUrl(result.url);
     return result;
   }
   const unavailable = () => ({ result: { ok: false, reason: "unavailable" } });
@@ -3125,6 +3491,7 @@ function createAccountHost(given) {
         openExternalUrl(url);
     }
   };
+  const askPromo = async (form, placement, seenMs) => promoAnswer(await request("promo", { form, ...placement && { placement }, ...seenMs !== void 0 && { seenMs } }).catch(() => void 0));
   return {
     capabilities: { account },
     license,
@@ -3157,9 +3524,8 @@ function createAccountHost(given) {
       void request("track", { event }).catch(() => {
       });
     },
-    async nextPromo(form, placement) {
-      return (await request("promo", { form, ...placement && { placement } }).catch(() => ({ item: null }))).item ?? void 0;
-    },
+    nextPromo: async (form, placement) => (await askPromo(form, placement)).item,
+    askPromo,
     async moreTools() {
       return (await request("promo-tools", {}).catch(() => void 0))?.tools;
     },
@@ -3220,7 +3586,7 @@ async function offerPromo(host, parent, offer) {
   return showPromo(parent, {
     item,
     form: offer.form,
-    labels: offer.labels,
+    labels: offer.labels ?? promoLabels(),
     onEvent: (event) => host.promoEvent(item.id, event, offer.form),
     open: (url) => host.openExternalUrl(url),
     onNever: (scope) => {
@@ -3229,6 +3595,9 @@ async function offerPromo(host, parent, offer) {
     }
   });
 }
+
+// ../../packages/kit-web/dist/promo-moments.js
+var VIEW_TIMINGS = { viewedMs: 5e3, busyRetryMs: 1e3, busyGiveUpMs: 10 * 6e4 };
 
 // ../../packages/kit-web/dist/demo.js
 var TEXT = {
@@ -3282,6 +3651,13 @@ function clearDemoNote(slot) {
     old.remove();
 }
 
+// ../../packages/kit-web/dist/harness-star.js
+var harnessSuccessMessage = (product) => `${product}:task-done`;
+function reportHarnessSuccess(product) {
+  if (window.parent !== window)
+    window.parent.postMessage({ type: harnessSuccessMessage(product) }, "*");
+}
+
 // web/page.ts
 var OWN_ACCOUNT_TEXT = {
   zh: {
@@ -3313,8 +3689,8 @@ var BLAST_LISTS = ["#blast-hops-list", "#blast-routes-list", "#blast-tables-list
 var FEATURES = ["index", "blast", "audit"];
 var PERKS = ["perk.graph", "perk.blast", "perk.audit", "perk.once"];
 var PROMO_LABELS = {
-  zh: { sponsored: "\u63A8\u5E7F", cta: "\u4E86\u89E3\u4E00\u4E0B", close: "\u5173\u95ED", never: "\u5173\u95ED\u6240\u6709\u63A8\u8350", more: "\u66F4\u591A", dismissApp: "\u4E0D\u518D\u63A8\u8350\u8FD9\u4E2A\u4EA7\u54C1" },
-  en: { sponsored: "Promoted", cta: "Take a look", close: "Close", never: "Turn off all recommendations", more: "More", dismissApp: "Stop recommending this product" }
+  zh: { sponsored: "\u63A8\u5E7F", cta: "\u4E86\u89E3\u4E00\u4E0B", close: "\u5173\u95ED", more: "\u66F4\u591A", dismissApp: "\u4E0D\u518D\u63A8\u8350\u8FD9\u4E2A\u4EA7\u54C1" },
+  en: { sponsored: "Promoted", cta: "Take a look", close: "Close", more: "More", dismissApp: "Stop recommending this product" }
 };
 var TEXT2 = {
   zh: {
@@ -3334,7 +3710,7 @@ var TEXT2 = {
     filesLabel: "\u591A\u6587\u4EF6\u4EE3\u7801\u7247\u6BB5\uFF08=== path === \u683C\u5F0F\u6216\u7559\u7A7A\u626B\u63CF\u4ED3\u5E93\u8DEF\u5F84\uFF09",
     graphHeading: "\u6A21\u5757\u4F9D\u8D56\u4E0E\u73AF\u8DEF\u56FE\u8C31",
     blastHeading: "\u91CD\u6784\u7206\u70B8\u534A\u5F84\u5F71\u54CD\u9525",
-    hopsHeading: "\u6309\u8DF3\u6570\u53D7\u5F71\u54CD\u6A21\u5757",
+    hopsHeading: "\u53D7\u5F71\u54CD\u7684\u6A21\u5757\uFF08\u6309\u9694\u51E0\u5C42\u5F15\u7528\u6392\uFF09",
     routesHeading: "\u53D7\u5F71\u54CD HTTP \u8DEF\u7531",
     tablesHeading: "\u53D7\u5F71\u54CD\u6570\u636E\u8868",
     testsHeading: "\u5FC5\u8DD1\u8986\u76D6\u6D4B\u8BD5",
@@ -3345,10 +3721,10 @@ var TEXT2 = {
     hotspotTables: "{n} \u5F20\u6570\u636E\u8868",
     malformed: " {count} \u4E2A\u6587\u4EF6\u770B\u8D77\u6765\u5199\u574F\u4E86\uFF08\u62EC\u53F7\u4E0D\u914D\u5BF9\uFF09\uFF0C\u5B83\u4EEC\u7684\u5BFC\u5165\u5BFC\u51FA\u53EF\u80FD\u6CA1\u8BFB\u5168\uFF1A{files}\u3002",
     auditHeading: "\u67B6\u6784\u5065\u5EB7\u5BA1\u8BA1",
-    cyclesHeading: "\u5FAA\u73AF\u4F9D\u8D56\u73AF\uFF08Tarjan SCC\uFF09",
+    cyclesHeading: "\u5FAA\u73AF\u4F9D\u8D56",
     violationsHeading: "\u5206\u5C42\u8FB9\u754C\u8D8A\u754C",
-    godModulesHeading: "\u9AD8\u8026\u5408 God Modules",
-    deadExportsHeading: "\u6B7B\u5BFC\u51FA\uFF08\u672A\u88AB\u5F15\u7528\uFF09",
+    godModulesHeading: "\u9AD8\u8026\u5408\u6A21\u5757\uFF08\u88AB\u5F88\u591A\u6587\u4EF6\u4F9D\u8D56\u3001\u81EA\u5DF1\u4E5F\u4F9D\u8D56\u5F88\u591A\uFF09",
+    deadExportsHeading: "\u6CA1\u6709\u522B\u7684\u6587\u4EF6\u5F15\u7528\u7684\u5BFC\u51FA",
     tourHeading: "\u4E2D\u5FC3\u5EA6\u4EE3\u7801\u5BFC\u89C8\uFF085 \u6B65\uFF09",
     briefHeading: "\u667A\u80FD\u4F53\u7B80\u62A5\uFF08<archlens_brief>\uFF09",
     noModules: "\u6682\u65E0\u6A21\u5757\u3002\u8BF7\u8F93\u5165\u4ED3\u5E93\u8DEF\u5F84\u6216\u70B9\u51FB\u300C\u4E00\u952E\u8BD5\u73A9\u793A\u4F8B\u300D\u3002",
@@ -3365,9 +3741,33 @@ var TEXT2 = {
     openFolder: "\u9009\u62E9\u6587\u4EF6\u5939",
     dropHint: "\u4E5F\u53EF\u4EE5\u628A\u6587\u4EF6\u6216\u6587\u4EF6\u5939\u62D6\u5230\u8FD9\u91CC",
     graphLegend: "\u7BAD\u5934 A \u2192 B \u8868\u793A A \u5F15\u7528 B\uFF1B\u7EA2\u8272\u662F\u5FAA\u73AF\u4F9D\u8D56\uFF0C\u7D2B\u8272\u662F\u53D7\u672C\u6B21\u6539\u52A8\u5F71\u54CD\u7684\u5F15\u7528\uFF0C\u6A59\u8272\u6846\u662F\u53D7\u5F71\u54CD\u6A21\u5757\u3002\u56FE\u53EF\u6A2A\u5411\u548C\u7EB5\u5411\u6EDA\u52A8\u3002",
+    viewFoldersNote: "\u6587\u4EF6\u8F83\u591A\uFF08{total} \u4E2A\uFF09\uFF0C\u56FE\u4E0A\u6309\u76EE\u5F55\u6298\u53E0\u6210 {folders} \u4E2A\u8282\u70B9\uFF0C\u865A\u7EBF\u6846\u662F\u76EE\u5F55\u3002\u70B9\u4E00\u4E2A\u76EE\u5F55\u770B\u91CC\u9762\u7684\u6587\u4EF6\u3002",
+    viewFolder: "\u76EE\u5F55 {folder}\uFF1A{count} \u4E2A\u6587\u4EF6\u3002",
+    viewFolderCapped: "\u76EE\u5F55 {folder}\uFF1A{count} \u4E2A\u6587\u4EF6\uFF0C\u56FE\u4E0A\u662F\u5176\u4E2D\u8026\u5408\u6700\u9AD8\u7684 {shown} \u4E2A\u3002",
+    viewFocusNote: "\u56FE\u4E0A\u53EA\u753B\u4E86\u672C\u6B21\u6539\u52A8\u7684\u76EE\u6807\u548C\u53D7\u5F71\u54CD\u7684 {count} \u4E2A\u6587\u4EF6\uFF08\u4ED3\u5E93\u5171 {total} \u4E2A\uFF09\u3002",
+    viewFocusCapped: "\u56FE\u4E0A\u53EA\u753B\u4E86\u76EE\u6807\u548C\u79BB\u5B83\u6700\u8FD1\u7684 {shown} \u4E2A\u53D7\u5F71\u54CD\u6587\u4EF6\uFF08\u5171 {count} \u4E2A\u53D7\u5F71\u54CD\uFF0C\u4ED3\u5E93\u5171 {total} \u4E2A\uFF09\uFF1B\u5B8C\u6574\u6E05\u5355\u89C1\u4E0B\u65B9\u3002",
+    viewFolders: "\u6309\u76EE\u5F55\u770B\u5168\u8C8C",
+    viewFocus: "\u53EA\u770B\u5F71\u54CD\u8303\u56F4",
+    folderSub: "{files} \u4E2A\u6587\u4EF6 \xB7 \u88AB\u5F15\u7528 {fanIn} \xB7 \u5F15\u7528 {fanOut}",
+    fileSub: "\u88AB\u5F15\u7528 {fanIn} \xB7 \u5F15\u7528 {fanOut}",
+    hopRow: "\u7B2C {hop} \u8DF3\uFF1A{module}{tags} \u2190 {via}",
+    moreItems: "\u2026\u8FD8\u6709 {count} \u9879\u6CA1\u6709\u5217\u51FA",
+    truncated: " \xB7 \u53EA\u8BFB\u4E86 {indexed}/{total} \u4E2A\u6E90\u6587\u4EF6",
+    truncatedAudit: " \u6E90\u6587\u4EF6\u8D85\u8FC7\u4E0A\u9650\uFF0C\u53EA\u8BFB\u4E86 {indexed}/{total} \u4E2A\uFF0C\u7ED3\u8BBA\u53EA\u8986\u76D6\u8BFB\u5230\u7684\u90E8\u5206\u3002",
+    typeOnlyTag: "\u4EC5\u7C7B\u578B",
+    typeCyclesNote: " \u53E6\u6709 {count} \u4E2A\u73AF\u53EA\u9760\u7C7B\u578B\u5BFC\u5165\u95ED\u5408\uFF0C\u8FD0\u884C\u65F6\u4E0D\u5B58\u5728\uFF0C\u4E0D\u6263\u5206\u3002",
+    deductions: "\u6263\u5206\uFF1A{items}\u3002",
+    deductCycles: "\u5FAA\u73AF\u4F9D\u8D56 \u2212{n}",
+    deductLayers: "\u5206\u5C42\u8D8A\u754C \u2212{n}",
+    deductCoupling: "\u9AD8\u8026\u5408 \u2212{n}",
+    deductDead: "\u672A\u5F15\u7528\u7684\u5BFC\u51FA \u2212{n}",
+    cycleSize: "\uFF08{size} \u4E2A\u6587\u4EF6\uFF0C\u6700\u77ED\u7684\u4E00\u5708\uFF09",
+    cycleCut: "\uFF1B\u5EFA\u8BAE\u4ECE {from} \u2192 {to} \u65AD\u5F00\uFF08\u5F15\u7528\u4E86 {symbols}\uFF09",
+    cycleLazy: "\uFF08\u53EA\u9760\u6309\u9700\u52A0\u8F7D\u95ED\u5408\uFF0C\u542F\u52A8\u65F6\u4E0D\u4F1A\u5FAA\u73AF\u52A0\u8F7D\uFF09",
+    cycleTypeOnly: "\uFF08\u4EC5\u7C7B\u578B\uFF0C\u8FD0\u884C\u65F6\u4E0D\u5B58\u5728\uFF09",
     noInput: "\u8FD8\u6CA1\u6709\u53EF\u5206\u6790\u7684\u4EE3\u7801\uFF1A\u8BF7\u9009\u62E9\u6587\u4EF6\u3001\u7C98\u8D34\u6E90\u7801\u7247\u6BB5\uFF0C\u6216\u586B\u5199\u4ED3\u5E93\u8DEF\u5F84\u3002",
     badBundle: "\u770B\u4E0D\u61C2\u8FD9\u6BB5\u6E90\u7801\u7247\u6BB5\uFF1A\u6BCF\u4E2A\u6587\u4EF6\u524D\u9762\u8981\u6709\u4E00\u884C === path ===\uFF08\u4F8B\u5982 === src/app.ts ===\uFF09\u3002",
-    noSources: "\u6CA1\u6709\u627E\u5230 TypeScript/JavaScript\u3001Python\u3001Go \u6216 Rust \u6E90\u6587\u4EF6\u3002",
+    noSources: "\u6CA1\u6709\u627E\u5230 TypeScript/JavaScript\uFF08\u542B Vue\u3001Svelte\uFF09\u3001Python\u3001Go \u6216 Rust \u6E90\u6587\u4EF6\u3002",
     repoNotFound: "\u627E\u4E0D\u5230\u8FD9\u4E2A\u76EE\u5F55\uFF1A{path}",
     tooLarge: "\u5185\u5BB9\u592A\u5927\uFF0C\u653E\u4E0D\u8FDB\u9875\u9762\u3002\u8BF7\u6539\u586B\u4ED3\u5E93\u8DEF\u5F84\uFF0C\u8BA9 ArchLens \u76F4\u63A5\u8BFB\u672C\u673A\u76EE\u5F55\u3002",
     filesAdded: "\u5DF2\u653E\u5165 {count} \u4E2A\u6E90\u6587\u4EF6\uFF08\u8DF3\u8FC7 {skipped} \u4E2A\uFF09\u3002",
@@ -3376,7 +3776,7 @@ var TEXT2 = {
     didYouMean: "\uFF0C\u662F\u4E0D\u662F {module}\uFF1F",
     unknownSymbol: "\u5728 {targets} \u7684\u5BFC\u51FA\u91CC\u627E\u4E0D\u5230\u7B26\u53F7 {symbol}\uFF0C\u6240\u4EE5\u7B97\u4E0D\u51FA\u7206\u70B8\u534A\u5F84\u3002",
     blastSummary: "{targets}\uFF1A{affected} \u4E2A\u751F\u4EA7\u6A21\u5757\u53D7\u5F71\u54CD\uFF08\u6700\u8FDC {hops} \u8DF3\uFF09\uFF0C{routes} \u4E2A\u8DEF\u7531\uFF0C{tables} \u5F20\u8868\uFF0C{tests} \u4E2A\u8986\u76D6\u6D4B\u8BD5\u3002",
-    auditSummary: "{cycles} \u4E2A\u5FAA\u73AF\u4F9D\u8D56\uFF0C{violations} \u5904\u5206\u5C42\u8D8A\u754C\uFF0C{gods} \u4E2A\u9AD8\u8026\u5408\u6A21\u5757\uFF0C{dead} \u4E2A\u6B7B\u5BFC\u51FA\u3002",
+    auditSummary: "{cycles} \u4E2A\u5FAA\u73AF\u4F9D\u8D56\uFF0C{violations} \u5904\u5206\u5C42\u8D8A\u754C\uFF0C{gods} \u4E2A\u9AD8\u8026\u5408\u6A21\u5757\uFF0C{dead} \u4E2A\u6CA1\u6709\u88AB\u522B\u7684\u6587\u4EF6\u5F15\u7528\u7684\u5BFC\u51FA\u3002",
     tourSummary: "\u5171 {count} \u6B65\uFF0C\u4ECE {module} \u5F00\u59CB\u3002",
     tourRationale: "\u7B2C {step} \u6B65\uFF1A{module}\uFF08{layer} \xB7 {role}\uFF09\uFF0C\u4E2D\u5FC3\u5EA6 {centrality}\uFF0C\u88AB\u5F15\u7528 {fanIn}\uFF0C\u5F15\u7528 {fanOut}"
   },
@@ -3403,9 +3803,9 @@ var TEXT2 = {
     testsHeading: "Covering Tests",
     hotspotsHeading: "Untested Hotspots (fan-in \u2265 2, routes or tables)",
     auditHeading: "Architecture Health Audit",
-    cyclesHeading: "Circular Cycles (Tarjan SCC)",
+    cyclesHeading: "Circular Dependencies",
     violationsHeading: "Layer Boundary Violations",
-    godModulesHeading: "God Modules & Instability",
+    godModulesHeading: "Highly Coupled Hubs (many dependents and many dependencies)",
     deadExportsHeading: "Dead Exports",
     tourHeading: "Centrality Onboarding Tour (5 Steps)",
     briefHeading: "Agent Brief (<archlens_brief>)",
@@ -3423,14 +3823,43 @@ var TEXT2 = {
     openFolder: "Open folder",
     dropHint: "or drop files and folders here",
     graphLegend: "Arrow A \u2192 B means A imports B. Red = cycle, purple = import affected by this change, orange box = affected module. Scroll to see the whole graph.",
+    viewFoldersNote: "Large repository ({total} files): the graph is folded into {folders} folders (dashed boxes). Click a folder to see its files.",
+    viewFolder: "Folder {folder}: {count} files.",
+    viewFolderCapped: "Folder {folder}: {count} files; the {shown} most coupled are drawn.",
+    viewFocusNote: "Only the change targets and the {count} affected files are drawn (repository: {total} files).",
+    viewFocusCapped: "Only the targets and the {shown} nearest affected files are drawn ({count} affected, {total} in the repository). The full list is below.",
+    viewFolders: "Show all folders",
+    viewFocus: "Show impact only",
+    folderSub: "{files} files \xB7 used by {fanIn} \xB7 uses {fanOut}",
+    fileSub: "used by {fanIn} \xB7 uses {fanOut}",
+    hopRow: "hop {hop}: {module}{tags} \u2190 {via}",
+    moreItems: "\u2026{count} more not listed",
+    truncated: " \xB7 read {indexed}/{total} source files",
+    truncatedAudit: "",
+    typeOnlyTag: "type-only",
+    typeCyclesNote: "",
+    deductions: "Deductions: {items}.",
+    deductCycles: "cycles \u2212{n}",
+    deductLayers: "layer violations \u2212{n}",
+    deductCoupling: "coupling \u2212{n}",
+    deductDead: "unused exports \u2212{n}",
+    cycleSize: " ({size} files, shortest loop)",
+    cycleCut: "; cut {from} \u2192 {to} (imports {symbols})",
+    cycleLazy: " (closes only through lazy imports; no circular load at startup)",
+    cycleTypeOnly: " (type-only, absent at run time)",
     noInput: "Nothing to analyze yet. Choose files, paste a source bundle, or enter a repo path.",
     badBundle: "Could not read the source bundle: put a === path === line before each file (e.g. === src/app.ts ===).",
-    noSources: "No TypeScript/JavaScript, Python, Go, or Rust source files were found.",
+    noSources: "No TypeScript/JavaScript (incl. Vue, Svelte), Python, Go, or Rust source files were found.",
     repoNotFound: "Directory not found: {path}",
     tooLarge: "That is too much to load into the page. Enter the repo path instead so ArchLens reads the folder directly.",
     filesAdded: "Added {count} source file(s), skipped {skipped}."
   }
 };
+var LAYER_NAME = {
+  zh: { ui: "\u754C\u9762", api: "\u63A5\u53E3", service: "\u670D\u52A1", core: "\u6838\u5FC3", db: "\u6570\u636E", cli: "\u547D\u4EE4\u884C", shared: "\u516C\u5171", test: "\u6D4B\u8BD5" },
+  en: { ui: "ui", api: "api", service: "service", core: "core", db: "db", cli: "cli", shared: "shared", test: "test" }
+};
+var RISK_ZH = { low: "\u4F4E", moderate: "\u4E2D", high: "\u9AD8", critical: "\u6781\u9AD8" };
 var $2 = (selector) => document.querySelector(selector);
 function showToast(text) {
   const toast = $2("#toast");
@@ -3529,7 +3958,7 @@ function parseFilesText(raw) {
   }
   return files.length > 0 ? files : void 0;
 }
-var SOURCE_FILE = /(?:\.(?:[cm]?[jt]s|[jt]sx|py|go|rs)|(?:^|\/)tsconfig\.json)$/i;
+var SOURCE_FILE = /(?:\.(?:[cm]?[jt]s|[jt]sx|py|go|rs|vue|svelte)|(?:^|\/)(?:[tj]sconfig(?:\.[\w-]+)?\.json|package\.json|go\.mod|Cargo\.toml))$/i;
 var SKIPPED_DIR = /(?:^|\/)(?:\.git|node_modules|dist|build|out|coverage|target|__pycache__|\.venv|venv)\//;
 var MAX_PAGE_FILES = 1500;
 var MAX_PAGE_BYTES = 12 * 1024 * 1024;
@@ -3554,6 +3983,7 @@ function stripCommonRoot(files) {
 }
 async function mountPage() {
   const stop = new AbortController();
+  followColorScheme(stop.signal);
   const info = await (await fetch("/api/app")).json();
   const locale = info.account?.locale ?? (typeof navigator !== "undefined" && (Array.isArray(navigator.languages) && navigator.languages.length ? navigator.languages : [navigator.language ?? ""]).some((l) => /^zh(?:[-_.]|$)/i.test(l ?? "")) ? "zh" : "en");
   const t = (key, vars = {}) => (TEXT2[locale][key] ?? TEXT2.en[key] ?? key).replace(/\{(\w+)\}/g, (_, name) => String(vars[name] ?? ""));
@@ -3631,20 +4061,27 @@ async function mountPage() {
         `<blast_radius targets="${state.blast.targets.join(",")}" riskScore="${state.blast.riskScore ?? "unknown"}" riskLevel="${state.blast.riskLevel}">`
       );
       if (state.blast.riskScore === null || state.blast.unmatchedTargets.length) lines.push(state.blast.summary);
-      for (const item of state.blast.affectedModules) {
-        lines.push(`- hop=${item.hop} ${item.module} (${item.layer}${item.isTest ? ", test" : ""})`);
+      for (const item of state.blast.affectedModules.slice(0, 80)) {
+        lines.push(`- hop=${item.hop} ${item.module} (${item.layer}${item.isTest ? ", test" : ""}${item.typeOnly ? ", type-only" : ""})`);
       }
+      if (state.blast.affectedModules.length > 80) lines.push(`- \u2026 ${state.blast.affectedModules.length - 80} more affected module(s)`);
       if (state.blast.impactedRoutes.length > 0) lines.push(`routes: ${state.blast.impactedRoutes.join(", ")}`);
       if (state.blast.impactedTables.length > 0) lines.push(`tables: ${state.blast.impactedTables.join(", ")}`);
-      if (state.blast.coveringTests.length > 0) lines.push(`tests: ${state.blast.coveringTests.join(", ")}`);
+      if (state.blast.coveringTests.length > 0) {
+        const tests = state.blast.coveringTests;
+        lines.push(`tests: ${tests.slice(0, 60).join(", ")}${tests.length > 60 ? ` \u2026 +${tests.length - 60} more` : ""}`);
+      }
       lines.push("</blast_radius>");
     }
     if (state.audit) {
       lines.push(
         `<arch_health score="${state.audit.healthScore}" cycles="${state.audit.cycles.length}" violations="${state.audit.layerViolations.length}" godModules="${state.audit.godModules.length}" deadExports="${state.audit.deadExports.length}">`
       );
-      for (const c of state.audit.cycles) lines.push(`- [CYCLE] ${c.modules.join(" <-> ")}`);
-      for (const v of state.audit.layerViolations) lines.push(`- [LAYER ${v.rule}] ${v.from} -> ${v.to}`);
+      for (const c of state.audit.cycles.slice(0, 20)) {
+        const path = c.path?.length ? `${c.path.join(" -> ")} -> ${c.path[0]}` : c.modules.join(" <-> ");
+        lines.push(`- [CYCLE${c.lazyOnly ? " lazy" : ""} size=${c.size}] ${path}${c.breakHint ? ` | cut: ${c.breakHint.from} -> ${c.breakHint.to}` : ""}`);
+      }
+      for (const v of state.audit.layerViolations.slice(0, 40)) lines.push(`- [LAYER ${v.rule}] ${v.from} -> ${v.to}`);
       lines.push("</arch_health>");
     }
     if (state.tour) {
@@ -3668,12 +4105,142 @@ async function mountPage() {
       el2.append(li);
       return;
     }
-    for (const item of items) {
+    for (const item of items.slice(0, 100)) {
       const li = document.createElement("li");
       if (warnAll) li.className = "warn-item";
       li.textContent = item;
       el2.append(li);
     }
+    if (items.length > 100) {
+      const li = document.createElement("li");
+      li.className = "muted";
+      li.textContent = t("moreItems", { count: items.length - 100 });
+      el2.append(li);
+    }
+  }
+  const MAX_GRAPH_NODES = 60;
+  const ROWS_PER_COLUMN = 10;
+  const graphView = { mode: "auto", folder: null };
+  function folderOf(graph) {
+    const LIMIT = 30;
+    const groups = /* @__PURE__ */ new Map();
+    const put = (map, key, id) => map.set(key, [...map.get(key) ?? [], id]);
+    for (const mod of graph.modules) put(groups, mod.id.includes("/") ? mod.id.split("/")[0] : ".", mod.id);
+    for (let round = 0; round < 60; round++) {
+      let split = false;
+      for (const [key, ids] of [...groups.entries()].sort((a, b) => b[1].length - a[1].length)) {
+        if (ids.length <= 12 || key === ".") continue;
+        const parts = /* @__PURE__ */ new Map();
+        for (const id of ids) {
+          const rest = id.slice(key.length + 1).split("/");
+          put(parts, rest.length > 1 ? `${key}/${rest[0]}` : key, id);
+        }
+        if (parts.size <= 1 && parts.has(key)) continue;
+        if (groups.size - 1 + parts.size > LIMIT) continue;
+        if (ids.length / parts.size < 4 && ids.length < graph.modules.length * 0.4) continue;
+        groups.delete(key);
+        for (const [childKey, childIds] of parts) groups.set(childKey, [...groups.get(childKey) ?? [], ...childIds]);
+        split = true;
+        break;
+      }
+      if (!split) break;
+    }
+    const lookup = /* @__PURE__ */ new Map();
+    for (const [key, ids] of groups) for (const id of ids) lookup.set(id, key);
+    return (id) => lookup.get(id) ?? ".";
+  }
+  function buildGraphView(graph) {
+    const cycleEdges = /* @__PURE__ */ new Set();
+    for (const cycle of state.audit?.cycles ?? []) for (const ce of cycle.edges) cycleEdges.add(`${ce.from}->${ce.to}`);
+    const targets = new Set(state.blast?.targets ?? []);
+    const affected = new Set((state.blast?.affectedModules ?? []).map((m) => m.module));
+    const kindOf = (from, to) => cycleEdges.has(`${from}->${to}`) ? "cycle" : affected.has(from) && (targets.has(to) || affected.has(to)) ? "blast" : "plain";
+    const fileNode = (mod) => {
+      const full = mod.id.split("/").slice(-2).join("/");
+      return {
+        id: mod.id,
+        label: full.length > 25 ? `\u2026${full.slice(-24)}` : full,
+        sub: [LAYER_NAME[locale][mod.layer], t("fileSub", { fanIn: mod.fanIn, fanOut: mod.fanOut })].filter(Boolean).join(" \xB7 "),
+        title: mod.id,
+        layer: mod.layer,
+        target: targets.has(mod.id),
+        affected: affected.has(mod.id),
+        folder: false
+      };
+    };
+    const fileView = (mods) => {
+      const shown = new Set(mods.map((m) => m.id));
+      return {
+        nodes: mods.map(fileNode),
+        edges: graph.edges.filter((e) => shown.has(e.from) && shown.has(e.to)).map((e) => ({ from: e.from, to: e.to, kind: kindOf(e.from, e.to) }))
+      };
+    };
+    if (graph.modules.length <= MAX_GRAPH_NODES) return { ...fileView(graph.modules), note: "", actions: [] };
+    const total = graph.modules.length;
+    const group = folderOf(graph);
+    const toFolders = { label: t("viewFolders"), run: () => (graphView.mode = "folders", graphView.folder = null, renderGraph()) };
+    const toFocus = { label: t("viewFocus"), run: () => (graphView.mode = "auto", graphView.folder = null, renderGraph()) };
+    if (graphView.folder !== null) {
+      const inside = graph.modules.filter((m) => group(m.id) === graphView.folder);
+      const shown = [...inside].sort((a, b) => b.fanIn + b.fanOut - (a.fanIn + a.fanOut) || a.id.localeCompare(b.id)).slice(0, MAX_GRAPH_NODES);
+      return {
+        ...fileView(shown),
+        note: t(inside.length > shown.length ? "viewFolderCapped" : "viewFolder", { folder: graphView.folder, shown: shown.length, count: inside.length }),
+        actions: [toFolders]
+      };
+    }
+    if (graphView.mode === "auto" && targets.size > 0) {
+      const hop = new Map((state.blast?.affectedModules ?? []).map((m) => [m.module, m.hop]));
+      const ids = [...targets, ...[...affected].sort((a, b) => hop.get(a) - hop.get(b) || a.localeCompare(b))];
+      const shownIds = new Set(ids.slice(0, MAX_GRAPH_NODES));
+      const shown = graph.modules.filter((m) => shownIds.has(m.id));
+      return {
+        ...fileView(shown),
+        note: t(ids.length > shown.length ? "viewFocusCapped" : "viewFocusNote", { shown: shown.length, count: ids.length, total }),
+        actions: [toFolders]
+      };
+    }
+    const folders = /* @__PURE__ */ new Map();
+    for (const mod of graph.modules) {
+      const key = group(mod.id);
+      const entry = folders.get(key) ?? { files: 0, fanIn: 0, fanOut: 0, layers: /* @__PURE__ */ new Map(), target: false, affected: false };
+      entry.files++;
+      entry.layers.set(mod.layer, (entry.layers.get(mod.layer) ?? 0) + 1);
+      entry.target ||= targets.has(mod.id);
+      entry.affected ||= affected.has(mod.id);
+      folders.set(key, entry);
+    }
+    const between = /* @__PURE__ */ new Map();
+    const rank = { plain: 0, blast: 1, cycle: 2 };
+    for (const edge of graph.edges) {
+      const [from, to] = [group(edge.from), group(edge.to)];
+      if (from === to) continue;
+      folders.get(from).fanOut++;
+      folders.get(to).fanIn++;
+      const key = `${from}->${to}`;
+      const kind = kindOf(edge.from, edge.to);
+      const existing = between.get(key);
+      if (!existing) between.set(key, { from, to, kind });
+      else if (rank[kind] > rank[existing.kind]) existing.kind = kind;
+    }
+    const ranked = [...folders.entries()].sort((a, b) => b[1].files - a[1].files || a[0].localeCompare(b[0]));
+    const kept = new Set(ranked.slice(0, MAX_GRAPH_NODES).map(([key]) => key));
+    const nodes = ranked.filter(([key]) => kept.has(key)).map(([key, entry]) => ({
+      id: key,
+      label: key.length > 25 ? `\u2026${key.slice(-24)}` : key,
+      sub: t("folderSub", { files: entry.files, fanIn: entry.fanIn, fanOut: entry.fanOut }),
+      title: key,
+      layer: [...entry.layers.entries()].sort((a, b) => b[1] - a[1])[0][0],
+      target: entry.target,
+      affected: entry.affected,
+      folder: true
+    })).sort((a, b) => a.id.localeCompare(b.id));
+    return {
+      nodes,
+      edges: [...between.values()].filter((e) => kept.has(e.from) && kept.has(e.to)),
+      note: t("viewFoldersNote", { folders: nodes.length, total }),
+      actions: targets.size > 0 ? [toFocus] : []
+    };
   }
   function renderGraph() {
     const graph = state.graph;
@@ -3690,11 +4257,14 @@ async function mountPage() {
       svg.setAttribute("width", String(width));
       svg.setAttribute("height", String(height));
       svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
-      svg.setAttribute("style", `width:100%;height:auto;min-width:${Math.round(width * 0.85)}px;max-width:${width}px`);
+      svg.setAttribute("style", `width:100%;height:auto;min-width:${Math.round(width * 0.8)}px;max-width:${width}px`);
     };
     const badge = $2("#graph-badge");
     badge.classList.toggle("hidden", !graph);
     $2("#graph-legend").hidden = !graph?.edges.length;
+    const viewNote = $2("#graph-view-note");
+    viewNote.replaceChildren();
+    viewNote.hidden = true;
     if (!graph || graph.modules.length === 0) {
       badge.textContent = t("moduleBadge", { count: 0 });
       $2("#graph-summary").textContent = "";
@@ -3709,34 +4279,50 @@ async function mountPage() {
       edges: graph.stats.edgeCount,
       routes: graph.stats.routeCount,
       tables: graph.stats.tableCount
-    });
+    }) + (graph.truncated ? t("truncated", graph.truncated) : "");
+    const view = buildGraphView(graph);
+    if (view.note) {
+      viewNote.hidden = false;
+      viewNote.append(view.note);
+      for (const action of view.actions) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "link-btn";
+        button.textContent = action.label;
+        button.addEventListener("click", action.run);
+        viewNote.append(" ", button);
+      }
+    }
     const layerOrder = ["cli", "ui", "api", "service", "core", "db", "shared", "unknown", "test"];
     const byLayer = /* @__PURE__ */ new Map();
-    for (const mod of graph.modules) {
-      const list = byLayer.get(mod.layer) ?? [];
-      list.push(mod);
-      byLayer.set(mod.layer, list);
+    for (const node of view.nodes) {
+      const list = byLayer.get(node.layer) ?? [];
+      list.push(node);
+      byLayer.set(node.layer, list);
     }
-    const activeLayers = layerOrder.filter((l) => (byLayer.get(l)?.length ?? 0) > 0);
     const colW = 200;
     const gapX = 56;
     const nodeH = 48;
     const gapY = 18;
     const positions = /* @__PURE__ */ new Map();
     let maxH = 220;
-    activeLayers.forEach((layer, colIdx) => {
-      byLayer.get(layer).forEach((mod, rowIdx) => {
-        const x = 18 + colIdx * (colW + gapX);
-        const y = 20 + rowIdx * (nodeH + gapY);
-        positions.set(mod.id, { x, y, w: colW, h: nodeH });
+    let columns = 0;
+    for (const layer of layerOrder) {
+      const list = byLayer.get(layer);
+      if (!list?.length) continue;
+      list.forEach((node, index) => {
+        const x = 18 + (columns + Math.floor(index / ROWS_PER_COLUMN)) * (colW + gapX);
+        const y = 20 + index % ROWS_PER_COLUMN * (nodeH + gapY);
+        positions.set(node.id, { x, y, w: colW, h: nodeH });
         if (y + nodeH + 20 > maxH) maxH = y + nodeH + 20;
       });
-    });
+      columns += Math.ceil(list.length / ROWS_PER_COLUMN);
+    }
     const column = (id) => positions.get(id).x;
-    const lanes = graph.edges.filter((e) => positions.has(e.from) && positions.has(e.to) && Math.abs(column(e.from) - column(e.to)) > colW + gapX);
+    const lanes = view.edges.filter((e) => Math.abs(column(e.from) - column(e.to)) > colW + gapX);
     const laneY = (index) => maxH - 8 + index % 16 * 10;
-    resize(Math.max(520, activeLayers.length * (colW + gapX) + 20), maxH + Math.min(16, lanes.length) * 10);
-    const COLORS = { plain: "#7b8aa0", cycle: "#dc2626", blast: "#4f46e5" };
+    resize(Math.max(520, columns * (colW + gapX) + 20), maxH + Math.min(16, lanes.length) * 10);
+    const COLORS = { plain: "var(--al-edge)", cycle: "var(--al-danger)", blast: "var(--ui-primary)" };
     const defs = make("defs", {});
     for (const [kind, color] of Object.entries(COLORS)) {
       const marker = make("marker", { id: `al-arrow-${kind}`, viewBox: "0 0 10 10", refX: 9, refY: 5, markerWidth: 9, markerHeight: 9, markerUnits: "userSpaceOnUse", orient: "auto" });
@@ -3744,19 +4330,12 @@ async function mountPage() {
       defs.append(marker);
     }
     svg.append(defs);
-    const cycleEdgeSet = /* @__PURE__ */ new Set();
-    for (const cycle of state.audit?.cycles ?? []) {
-      for (const ce of cycle.edges) cycleEdgeSet.add(`${ce.from}->${ce.to}`);
-    }
-    const targetSet = new Set(state.blast?.targets ?? []);
-    const affectedSet = new Set((state.blast?.affectedModules ?? []).map((m) => m.module));
-    const drawn = new Set(graph.edges.map((e) => `${e.from}->${e.to}`));
-    for (const edge of graph.edges) {
+    const drawn = new Set(view.edges.map((e) => `${e.from}->${e.to}`));
+    const order = { plain: 0, blast: 1, cycle: 2 };
+    for (const edge of [...view.edges].sort((a, b) => order[a.kind] - order[b.kind])) {
       const from = positions.get(edge.from);
       const to = positions.get(edge.to);
-      if (!from || !to) continue;
       const key = `${edge.from}->${edge.to}`;
-      const kind = cycleEdgeSet.has(key) ? "cycle" : targetSet.has(edge.to) || affectedSet.has(edge.from) ? "blast" : "plain";
       const shift = drawn.has(`${edge.to}->${edge.from}`) ? edge.from < edge.to ? -8 : 8 : 0;
       const y1 = from.y + from.h / 2 + shift;
       const y2 = to.y + to.h / 2 + shift;
@@ -3780,44 +4359,47 @@ async function mountPage() {
       const path = make("path", {
         d,
         fill: "none",
-        stroke: COLORS[kind],
-        "stroke-width": kind === "plain" ? 1.4 : 2.2,
-        "marker-end": `url(#al-arrow-${kind})`,
+        stroke: COLORS[edge.kind],
+        "stroke-width": edge.kind === "plain" ? 1.4 : 2.2,
+        ...edge.kind === "plain" && view.edges.length > 80 && { "stroke-opacity": 0.55 },
+        "marker-end": `url(#al-arrow-${edge.kind})`,
         "data-edge": key
       });
-      if (kind === "cycle") path.setAttribute("data-cycle", "true");
+      if (edge.kind === "cycle") path.setAttribute("data-cycle", "true");
       svg.append(path);
     }
-    for (const mod of graph.modules) {
-      const pos = positions.get(mod.id);
-      const isTarget = targetSet.has(mod.id);
-      const isAffected = affectedSet.has(mod.id);
-      const g = make("g", { "data-module": mod.id, tabindex: 0, role: "button", "aria-label": mod.id });
+    for (const node of view.nodes) {
+      const pos = positions.get(node.id);
+      const g = make("g", { [node.folder ? "data-folder" : "data-module"]: node.id, tabindex: 0, role: "button", "aria-label": node.title });
       g.style.cursor = "pointer";
       const pick = () => {
-        targetsInput.value = mod.id;
+        if (node.folder) {
+          graphView.folder = node.id;
+          renderGraph();
+        } else {
+          targetsInput.value = node.id;
+        }
       };
       g.addEventListener("click", pick);
       g.addEventListener("keydown", (event) => {
         if (event.key === "Enter") pick();
       });
-      g.append(make("title", {}, mod.id));
+      g.append(make("title", {}, node.title));
       g.append(
         make("rect", {
           x: pos.x,
           y: pos.y,
           width: pos.w,
           height: pos.h,
-          rx: 6,
-          fill: isTarget ? "#eef2ff" : isAffected ? "#fffbeb" : "#ffffff",
-          stroke: isTarget ? "#4f46e5" : isAffected ? "#d97706" : "#0284c7",
-          "stroke-width": isTarget ? 2.2 : 1.4
+          rx: node.folder ? 10 : 6,
+          fill: node.target ? "var(--al-node-target)" : node.affected ? "var(--al-node-affected)" : node.folder ? "var(--al-node-folder)" : "var(--ui-solid)",
+          stroke: node.target ? "var(--ui-primary)" : node.affected ? "var(--al-warn)" : node.folder ? "var(--ui-muted)" : "var(--al-accent)",
+          "stroke-width": node.target ? 2.2 : 1.4,
+          ...node.folder && { "stroke-dasharray": "5 3" }
         })
       );
-      const full = mod.id.split("/").slice(-2).join("/");
-      const label = full.length > 25 ? `\u2026${full.slice(-24)}` : full;
-      g.append(make("text", { x: pos.x + 9, y: pos.y + 20, "font-size": 13, "font-weight": "bold", fill: "#161e2e" }, label));
-      g.append(make("text", { x: pos.x + 9, y: pos.y + 38, "font-size": 11.5, fill: "#4b5568" }, `${mod.layer} \xB7 in:${mod.fanIn} out:${mod.fanOut}`));
+      g.append(make("text", { x: pos.x + 9, y: pos.y + 20, "font-size": 13, "font-weight": "bold", fill: "var(--ui-text)" }, node.label));
+      g.append(make("text", { x: pos.x + 9, y: pos.y + 38, "font-size": 11.5, fill: "var(--ui-muted)" }, node.sub));
       svg.append(g);
     }
     updateBrief();
@@ -3830,10 +4412,12 @@ async function mountPage() {
   }
   function renderBlast(blast) {
     state.blast = blast;
+    graphView.mode = "auto";
+    graphView.folder = null;
     const badge = $2("#blast-score-badge");
     const unknown = blast.riskScore === null;
     badge.className = `pill pill-${unknown ? "muted" : blast.riskLevel}`;
-    badge.textContent = unknown ? "-" : t("blastText", { score: blast.riskScore, level: blast.riskLevel });
+    badge.textContent = unknown ? "-" : t("blastText", { score: blast.riskScore, level: locale === "zh" ? RISK_ZH[blast.riskLevel] ?? blast.riskLevel : blast.riskLevel });
     const hint = (target) => {
       const module = new RegExp(`"${target.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}" \\(did you mean (.+?)\\?\\)`).exec(blast.summary)?.[1];
       return module ? t("didYouMean", { module }) : "";
@@ -3854,7 +4438,10 @@ async function mountPage() {
     });
     renderList(
       "#blast-hops-list",
-      blast.affectedModules.map((m) => `hop ${m.hop}: ${m.module} (${m.layer}${m.isTest ? ", test" : ""}) <- [${m.via.join(", ")}]`)
+      blast.affectedModules.map((m) => {
+        const tags = [LAYER_NAME[locale][m.layer], m.isTest && m.layer !== "test" ? LAYER_NAME[locale].test : "", m.typeOnly ? t("typeOnlyTag") : ""].filter(Boolean);
+        return t("hopRow", { hop: m.hop, module: m.module, tags: !tags.length ? "" : locale === "zh" ? `\uFF08${tags.join("\uFF0C")}\uFF09` : ` (${tags.join(", ")})`, via: m.via.join(", ") });
+      })
     );
     renderList("#blast-routes-list", blast.impactedRoutes);
     renderList("#blast-tables-list", blast.impactedTables);
@@ -3893,15 +4480,28 @@ async function mountPage() {
     headerBadge.className = `pill pill-${level}`;
     headerBadge.textContent = t("healthText", { score });
     headerBadge.classList.remove("hidden");
-    $2("#health-summary").textContent = locale === "en" ? audit.summary : t("auditSummary", { cycles: audit.cycles.length, violations: audit.layerViolations.length, gods: audit.godModules.length, dead: audit.deadExports.length }) + (audit.parseWarnings?.length ? t("malformed", { count: audit.parseWarnings.length, files: audit.parseWarnings.slice(0, 5).map((w) => `${w.file}:${w.line}`).join("\uFF0C") }) : "");
-    renderList(
-      "#cycles-list",
-      audit.cycles.map((c) => `${c.id}: ${c.modules.join(" <-> ")}`),
-      audit.cycles.length > 0
-    );
+    const b = audit.scoreBreakdown;
+    const deductions = b ? [
+      b.cycles ? t("deductCycles", { n: b.cycles }) : "",
+      b.layers ? t("deductLayers", { n: b.layers }) : "",
+      b.coupling ? t("deductCoupling", { n: b.coupling }) : "",
+      b.deadExports ? t("deductDead", { n: b.deadExports }) : ""
+    ].filter(Boolean) : [];
+    $2("#health-summary").textContent = (locale === "en" ? audit.summary : t("auditSummary", { cycles: audit.cycles.length, violations: audit.layerViolations.length, gods: audit.godModules.length, dead: audit.deadExports.length }) + (audit.typeOnlyCycles?.length ? t("typeCyclesNote", { count: audit.typeOnlyCycles.length }) : "") + (audit.parseWarnings?.length ? t("malformed", { count: audit.parseWarnings.length, files: audit.parseWarnings.slice(0, 5).map((w) => `${w.file}:${w.line}`).join("\uFF0C") }) : "") + (state.graph?.truncated ? t("truncatedAudit", state.graph.truncated) : "")) + (deductions.length ? ` ${t("deductions", { items: deductions.join(locale === "en" ? ", " : "\uFF0C") })}` : "");
+    const cycleLine = (c) => {
+      const path = c.path?.length ? `${c.path.join(" \u2192 ")} \u2192 ${c.path[0]}` : c.modules.join(" <-> ");
+      const size = c.size > (c.path?.length ?? 0) ? t("cycleSize", { size: c.size }) : "";
+      const real = !c.lazyOnly && audit.cycles.includes(c);
+      const cut = real && c.breakHint ? t("cycleCut", { from: c.breakHint.from, to: c.breakHint.to, symbols: c.breakHint.symbols.slice(0, 4).join(", ") || "*" }) : "";
+      return `${c.id}${size}: ${path}${c.lazyOnly ? t("cycleLazy") : ""}${cut}`;
+    };
+    renderList("#cycles-list", [...audit.cycles.map(cycleLine), ...(audit.typeOnlyCycles ?? []).map((c) => `${cycleLine(c)}${t("cycleTypeOnly")}`)], audit.cycles.length > 0);
+    [...$2("#cycles-list").children].forEach((li, index) => {
+      if (!audit.cycles[index] || audit.cycles[index].lazyOnly) li.classList.remove("warn-item");
+    });
     renderList(
       "#violations-list",
-      audit.layerViolations.map((v) => `[${v.rule}] ${v.from} -> ${v.to}`),
+      audit.layerViolations.map((v) => `[${v.rule}] ${v.from} -> ${v.to}${v.typeOnly ? ` (${t("typeOnlyTag")})` : ""}`),
       audit.layerViolations.length > 0
     );
     renderList(
@@ -3917,7 +4517,8 @@ async function mountPage() {
   }
   function renderTour(tour) {
     state.tour = tour;
-    $2("#tour-summary").textContent = locale === "en" || !tour.steps.length ? tour.summary : t("tourSummary", { count: tour.steps.length, module: tour.steps[0].module });
+    $2("#tour-summary").textContent = // 没有步骤时中文界面不显示引擎那句英文，原因已经在上面的提示条里用中文说了
+    locale === "en" ? tour.summary : tour.steps.length ? t("tourSummary", { count: tour.steps.length, module: tour.steps[0].module }) : "";
     const list = $2("#tour-list");
     list.replaceChildren();
     for (const step of tour.steps) {
@@ -3925,7 +4526,7 @@ async function mountPage() {
       li.textContent = locale === "en" ? `[${step.layer}] ${step.module} \u2014 ${step.role} (centrality=${step.centrality})` : t("tourRationale", {
         step: step.step,
         module: step.module,
-        layer: step.layer,
+        layer: LAYER_NAME[locale][step.layer] ?? "\u672A\u5206\u5C42",
         role: ROLE_ZH[step.role] ?? step.role,
         centrality: step.centrality,
         fanIn: step.fanIn,
@@ -3989,10 +4590,19 @@ async function mountPage() {
     if (graph) state.graph = graph;
     return res.data;
   }
+  function reveal(selector) {
+    const panel = $2(selector);
+    const top = panel.getBoundingClientRect().top;
+    if (top >= 0 && top < window.innerHeight * 0.6) return;
+    const calm = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    panel.scrollIntoView?.({ block: "start", behavior: calm ? "auto" : "smooth" });
+  }
   async function doIndex() {
     if (!await run("/api/index", "index", {})) return;
-    setStatus(state.graph?.modules.length ? "" : t("noSources"));
+    const found = Boolean(state.graph?.modules.length);
+    setStatus(found ? "" : t("noSources"));
     renderGraph();
+    if (found) reveal(".graph-panel");
   }
   async function doBlast() {
     const targetFiles = targetsInput.value.split(/[,，\n]/).map((s) => s.trim()).filter(Boolean);
@@ -4002,17 +4612,24 @@ async function mountPage() {
       targetSymbol: symbolInput.value.trim() || void 0,
       maxHops: Math.max(1, Math.min(10, Number(hopsInput.value) || 4))
     });
-    if (result) renderBlast(result);
+    if (result) {
+      renderBlast(result);
+      if (result.riskScore !== null) reveal(".blast-panel");
+    }
+    return result;
   }
   async function doAudit() {
     const result = await run("/api/audit", "audit", { includeGraph: true });
-    if (result) renderAudit(result);
+    if (!result) return;
+    renderAudit(result);
+    if (result.healthScore !== null) reveal(".health-panel");
   }
   async function doTour() {
     const result = await run("/api/tour", "index", { includeGraph: true, maxSteps: 5 });
     if (!result) return;
     if (!result.steps.length) setStatus(t("noSources"));
     renderTour(result);
+    if (result.steps.length) reveal(".tour-panel");
   }
   async function addFiles(picked) {
     const wanted = stripCommonRoot(picked).filter((f) => SOURCE_FILE.test(f.path) && !SKIPPED_DIR.test(f.path) && f.file.size <= 512 * 1024);
@@ -4100,7 +4717,11 @@ async function mountPage() {
     await doTour();
   }
   const onIndex = () => void doIndex();
-  const onBlast = () => void doBlast();
+  const onBlast = async () => {
+    const result = await doBlast();
+    const own = filesInput.value.trim() !== serializeFiles(info.demo.files).trim();
+    if (own && result && result.riskScore !== null && result.targets.length > 0) reportHarnessSuccess("archlens");
+  };
   const onAudit = () => void doAudit();
   const onTour = () => void doTour();
   const onTryExample = () => void runDemo();
@@ -4111,7 +4732,7 @@ async function mountPage() {
     output.value = text;
     if (!text) return showToast(t("nothingToCopy"));
     try {
-      await navigator.clipboard.writeText(text);
+      await copyText(text);
       showToast(t("copiedBrief"));
     } catch {
       output.focus();

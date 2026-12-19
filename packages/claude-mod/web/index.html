@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>ArchLens — Codebase Graph & Blast Radius Studio</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='4' fill='%234f46e5'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
@@ -27,7 +28,7 @@
       <div class="panel-head">
         <h2 data-al-text="workspaceHeading">Codebase &amp; Refactor Scope</h2>
         <div class="btn-row">
-          <button id="btn-index" type="button" class="btn btn-primary" data-al-text="indexBtn"></button>
+          <button id="btn-index" type="button" class="btn btn-secondary" data-al-text="indexBtn"></button>
           <button id="btn-blast" type="button" class="btn btn-primary" data-al-text="blastBtn"></button>
           <button id="btn-audit" type="button" class="btn btn-secondary" data-al-text="auditBtn"></button>
           <button id="btn-tour" type="button" class="btn btn-secondary" data-al-text="tourBtn"></button>
@@ -61,11 +62,11 @@
           <button id="btn-open-files" type="button" class="btn btn-secondary" data-al-text="openFiles"></button>
           <button id="btn-open-folder" type="button" class="btn btn-secondary" data-al-text="openFolder"></button>
           <span class="muted" data-al-text="dropHint"></span>
-          <input id="open-files-input" type="file" multiple accept=".ts,.tsx,.mts,.cts,.js,.jsx,.mjs,.cjs,.py,.go,.rs,.json" hidden aria-label="Open files">
+          <input id="open-files-input" type="file" multiple accept=".ts,.tsx,.mts,.cts,.js,.jsx,.mjs,.cjs,.py,.go,.rs,.vue,.svelte,.json,.mod,.toml" hidden aria-label="Open files">
           <input id="open-folder-input" type="file" webkitdirectory hidden aria-label="Open folder">
         </div>
         <label for="files-input" data-al-text="filesLabel"></label>
-        <textarea id="files-input" rows="8" spellcheck="false"></textarea>
+        <textarea id="files-input" rows="3" spellcheck="false"></textarea>
       </div>
     </section>
 
@@ -76,6 +77,7 @@
           <span id="graph-summary" class="muted"></span>
         </div>
         <p id="graph-legend" class="muted" data-al-text="graphLegend" hidden></p>
+        <p id="graph-view-note" class="view-note" hidden></p>
         <div id="graph-canvas" class="graph-canvas">
           <svg id="graph-svg" class="graph-svg" width="520" height="260" role="group" aria-label="Module Dependency Graph"></svg>
         </div>
@@ -116,7 +118,7 @@
         </div>
         <p id="health-summary" class="muted"></p>
         <div id="audit-findings" class="findings-list">
-          <h3 data-al-text="cyclesHeading">Circular Cycles (Tarjan SCC)</h3>
+          <h3 data-al-text="cyclesHeading">Circular Dependencies</h3>
           <ul id="cycles-list" class="mono-list"></ul>
           <h3 data-al-text="violationsHeading">Layer Violations</h3>
           <ul id="violations-list" class="mono-list"></ul>

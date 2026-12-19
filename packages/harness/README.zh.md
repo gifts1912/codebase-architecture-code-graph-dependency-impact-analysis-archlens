@@ -15,7 +15,7 @@
 
 ## 支持的代码
 
-TypeScript、JavaScript、Python、Go、Rust；认得 `tsconfig` 路径别名。
+TypeScript、JavaScript、Python、Go、Rust；认得 `tsconfig` 路径别名和 monorepo 里的工作区包。
 
 分析在本机完成，不上传源码，也不消耗模型 Token。它读的是源码里的静态引用，运行时才决定的调用（例如反射、拼接出来的路径）看不到。
 
