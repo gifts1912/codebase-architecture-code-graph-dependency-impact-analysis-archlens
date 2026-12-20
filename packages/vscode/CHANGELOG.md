@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.1.9 (2026-12-20)
+
+- Fixed: outside mainland China, the card form in the panel could show only its pay button. It now opens at full height.
+- Where the card form cannot open inside the panel, as in VS Code, choosing to buy now opens the payment page in your browser at once instead of after a 15-second wait.
+
 ## 0.1.8 (2026-12-20)
 
 - Fixed: "Try Demo" could leave the panel scrolled to the bottom or away from the dependency graph. It now stops at the graph, also when DeepSeek Harness shows the panel a moment late.

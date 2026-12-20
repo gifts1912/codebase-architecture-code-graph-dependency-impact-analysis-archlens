@@ -1136,7 +1136,13 @@ function createPhoneSignIn({ t, applyI18n, locale }, api, onSignedIn, magicLinkM
 var SESSION = /^https:\/\/(?:test\.)?checkout\.dodopayments\.com\/session\/cks_[A-Za-z0-9_-]+$/;
 var RESIZE = "[dodo-iframe-resize]";
 var SILENT_MS = 15e3;
-var canEmbedCardForm = (url) => SESSION.test(url);
+var SLOW_MS = 6e4;
+function pageCanHoldForm() {
+  if (!/^https?:$/.test(window.location.protocol))
+    return false;
+  return Array.from(window.location.ancestorOrigins ?? []).every((origin) => /^https?:\/\//.test(origin));
+}
+var canEmbedCardForm = (url) => SESSION.test(url) && pageCanHoldForm();
 function mountCardForm(slot, url, title, onEvent) {
   const address = new URL(url);
   const origin = address.origin;
@@ -1149,10 +1155,12 @@ function mountCardForm(slot, url, title, onEvent) {
   frame.allow = "payment *";
   frame.setAttribute("sandbox", "allow-same-origin allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox");
   let heard = false;
-  const silent = window.setTimeout(() => {
+  let alive = false;
+  const giveUp = () => {
     if (!heard)
       onEvent({ type: "unavailable" });
-  }, SILENT_MS);
+  };
+  let silent = window.setTimeout(giveUp, SILENT_MS);
   const ping = () => frame.contentWindow?.postMessage({ kind: RESIZE, type: "parent-ping" }, origin);
   const onMessage = (event) => {
     if (event.origin !== origin || event.source !== frame.contentWindow)
@@ -1161,6 +1169,12 @@ function mountCardForm(slot, url, title, onEvent) {
     if (!data || typeof data !== "object")
       return;
     if (data.kind === RESIZE) {
+      if (!alive) {
+        alive = true;
+        window.clearTimeout(silent);
+        silent = window.setTimeout(giveUp, SLOW_MS);
+        onEvent({ type: "loading" });
+      }
       if (data.type === "child-ready")
         frame.contentWindow?.postMessage({ kind: RESIZE, type: "parent-ack" }, origin);
       if (data.type === "size" && Number.isFinite(data.height))
@@ -1247,6 +1261,7 @@ function createWechatPay(ui, orderPro, checkLicense, getAccount, onPaid, openCar
   let bankUrl = "";
   let removeForm;
   function dropForm() {
+    delete view.dataset.alive;
     removeForm?.();
     removeForm = void 0;
   }
@@ -1262,6 +1277,10 @@ function createWechatPay(ui, orderPro, checkLicense, getAccount, onPaid, openCar
     removeForm = mountCardForm(cardForm, url, t("cardPayTitle"), (event) => {
       if (id !== session)
         return;
+      if (event.type === "loading") {
+        view.dataset.alive = "true";
+        return;
+      }
       if (event.type === "expired") {
         close();
         startBuy?.();
@@ -1449,8 +1468,11 @@ function createWechatPay(ui, orderPro, checkLicense, getAccount, onPaid, openCar
       trigger = button;
       current = data;
       slot.append(view);
-      if (data.mode === "card")
+      if (data.mode === "card") {
         showCardForm(data.url);
+        if (cardStep === "browser")
+          openCardUrl(data.url);
+      }
       refreshLanguage();
       scheduleTimers();
       (data.mode === "card" && cardStep === "browser" ? cardBtn : closeBtn).focus();
