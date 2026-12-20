@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.1.8 (2026-12-20)
+
+- Fixed: "Try Demo" could leave the panel scrolled to the bottom or away from the dependency graph. It now stops at the graph, also when DeepSeek Harness shows the panel a moment late.
+- Fixed: "Copy link" in the account panel now works in VS Code.
+
 ## 0.1.7 (2026-12-20)
 
 - Imports are resolved the way each language does it, including workspace packages in a monorepo, `tsconfig` path aliases and re-exports, so fewer callers are missed.

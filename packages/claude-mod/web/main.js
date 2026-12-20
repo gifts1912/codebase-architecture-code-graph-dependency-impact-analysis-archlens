@@ -65,6 +65,54 @@ function trialDaysLeft(state, now = Date.now()) {
   return remaining > 0 ? Math.ceil(remaining / DAY_MS) : 0;
 }
 
+// ../../packages/kit-web/dist/editor-frame.js
+var EDITOR_OPEN_MESSAGE = "yunfan-open";
+function editorOpener() {
+  if (typeof window === "undefined" || window.parent === window)
+    return void 0;
+  const outer = window.location?.ancestorOrigins?.[0];
+  if (!outer?.startsWith("vscode-webview://"))
+    return void 0;
+  return (url) => window.parent.postMessage({ type: EDITOR_OPEN_MESSAGE, url }, outer);
+}
+var EDITOR_COPY_MESSAGE = "yunfan-copy";
+var EDITOR_COPIED_MESSAGE = "yunfan-copied";
+async function copyText(text) {
+  const outer = typeof window === "undefined" || window.parent === window ? void 0 : window.location?.ancestorOrigins?.[0];
+  if (!outer?.startsWith("vscode-webview://"))
+    return navigator.clipboard.writeText(text);
+  return new Promise((resolve, reject) => {
+    const id = crypto.randomUUID();
+    const finish = (ok) => {
+      window.clearTimeout(timer);
+      window.removeEventListener("message", receive);
+      if (ok)
+        resolve();
+      else
+        reject(new Error("The editor did not copy the text"));
+    };
+    const receive = (event) => {
+      if (event.source === window.parent && event.data?.type === EDITOR_COPIED_MESSAGE && event.data.id === id)
+        finish(event.data.ok === true);
+    };
+    const timer = window.setTimeout(() => finish(false), 3e3);
+    window.addEventListener("message", receive);
+    window.parent.postMessage({ type: EDITOR_COPY_MESSAGE, id, text }, outer);
+  });
+}
+function followColorScheme(signal) {
+  const scheme = typeof window === "undefined" ? void 0 : window.matchMedia?.("(prefers-color-scheme: dark)");
+  if (!scheme)
+    return;
+  const apply = () => {
+    document.documentElement.classList.toggle("dark", scheme.matches);
+    document.documentElement.classList.toggle("light", !scheme.matches);
+  };
+  apply();
+  scheme.addEventListener?.("change", apply);
+  signal?.addEventListener("abort", () => scheme.removeEventListener?.("change", apply), { once: true });
+}
+
 // ../../packages/kit-web/dist/new-version.js
 var SEEN = "yunfan.newVersion.seen";
 function createNewVersionView(options) {
@@ -92,7 +140,7 @@ function createNewVersionView(options) {
       copy.type = "button";
       copy.textContent = t("newVersionCopy");
       copy.addEventListener("click", () => {
-        void navigator.clipboard?.writeText(next.command).then(() => {
+        void copyText(next.command).then(() => {
           copy.textContent = t("newVersionCopied");
         }, () => {
         });
@@ -1647,11 +1695,12 @@ async function createPro(host, ui, showToast2, options = {}) {
       copy.className = "popup-copy-link";
       copy.textContent = t("copyLink");
       copy.addEventListener("click", () => {
-        void navigator.clipboard?.writeText(fallbackUrl).then(() => {
+        void copyText(fallbackUrl).then(() => {
           copy.textContent = t("linkCopied");
           window.setTimeout(() => {
             copy.textContent = t("copyLink");
           }, 1800);
+        }, () => {
         });
       });
       actions2.append(link, copy);
@@ -3117,54 +3166,6 @@ function defaultProductUrl(source) {
   };
 }
 
-// ../../packages/kit-web/dist/editor-frame.js
-var EDITOR_OPEN_MESSAGE = "yunfan-open";
-function editorOpener() {
-  if (typeof window === "undefined" || window.parent === window)
-    return void 0;
-  const outer = window.location?.ancestorOrigins?.[0];
-  if (!outer?.startsWith("vscode-webview://"))
-    return void 0;
-  return (url) => window.parent.postMessage({ type: EDITOR_OPEN_MESSAGE, url }, outer);
-}
-var EDITOR_COPY_MESSAGE = "yunfan-copy";
-var EDITOR_COPIED_MESSAGE = "yunfan-copied";
-async function copyText(text) {
-  const outer = typeof window === "undefined" || window.parent === window ? void 0 : window.location?.ancestorOrigins?.[0];
-  if (!outer?.startsWith("vscode-webview://"))
-    return navigator.clipboard.writeText(text);
-  return new Promise((resolve, reject) => {
-    const id = crypto.randomUUID();
-    const finish = (ok) => {
-      window.clearTimeout(timer);
-      window.removeEventListener("message", receive);
-      if (ok)
-        resolve();
-      else
-        reject(new Error("The editor did not copy the text"));
-    };
-    const receive = (event) => {
-      if (event.source === window.parent && event.data?.type === EDITOR_COPIED_MESSAGE && event.data.id === id)
-        finish(event.data.ok === true);
-    };
-    const timer = window.setTimeout(() => finish(false), 3e3);
-    window.addEventListener("message", receive);
-    window.parent.postMessage({ type: EDITOR_COPY_MESSAGE, id, text }, outer);
-  });
-}
-function followColorScheme(signal) {
-  const scheme = typeof window === "undefined" ? void 0 : window.matchMedia?.("(prefers-color-scheme: dark)");
-  if (!scheme)
-    return;
-  const apply = () => {
-    document.documentElement.classList.toggle("dark", scheme.matches);
-    document.documentElement.classList.toggle("light", !scheme.matches);
-  };
-  apply();
-  scheme.addEventListener?.("change", apply);
-  signal?.addEventListener("abort", () => scheme.removeEventListener?.("change", apply), { once: true });
-}
-
 // ../../packages/kit-web/dist/promo.js
 var LABELS = {
   zh: { sponsored: "\u63A8\u5E7F", cta: "\u4E86\u89E3\u4E00\u4E0B", close: "\u5173\u95ED", more: "\u66F4\u591A", dismissApp: "\u4E0D\u518D\u63A8\u8350\u8FD9\u4E2A\u4EA7\u54C1" },
@@ -4591,6 +4592,10 @@ async function mountPage() {
     return res.data;
   }
   function reveal(selector) {
+    if (!window.innerHeight) {
+      window.addEventListener("resize", () => reveal(selector), { once: true, signal: stop.signal });
+      return;
+    }
     const panel = $2(selector);
     const top = panel.getBoundingClientRect().top;
     if (top >= 0 && top < window.innerHeight * 0.6) return;
@@ -4604,7 +4609,7 @@ async function mountPage() {
     renderGraph();
     if (found) reveal(".graph-panel");
   }
-  async function doBlast() {
+  async function doBlast(show = true) {
     const targetFiles = targetsInput.value.split(/[,，\n]/).map((s) => s.trim()).filter(Boolean);
     const result = await run("/api/blast-radius", "blast", {
       includeGraph: true,
@@ -4614,22 +4619,22 @@ async function mountPage() {
     });
     if (result) {
       renderBlast(result);
-      if (result.riskScore !== null) reveal(".blast-panel");
+      if (show && result.riskScore !== null) reveal(".blast-panel");
     }
     return result;
   }
-  async function doAudit() {
+  async function doAudit(show = true) {
     const result = await run("/api/audit", "audit", { includeGraph: true });
     if (!result) return;
     renderAudit(result);
-    if (result.healthScore !== null) reveal(".health-panel");
+    if (show && result.healthScore !== null) reveal(".health-panel");
   }
-  async function doTour() {
+  async function doTour(show = true) {
     const result = await run("/api/tour", "index", { includeGraph: true, maxSteps: 5 });
     if (!result) return;
     if (!result.steps.length) setStatus(t("noSources"));
     renderTour(result);
-    if (result.steps.length) reveal(".tour-panel");
+    if (show && result.steps.length) reveal(".tour-panel");
   }
   async function addFiles(picked) {
     const wanted = stripCommonRoot(picked).filter((f) => SOURCE_FILE.test(f.path) && !SKIPPED_DIR.test(f.path) && f.file.size <= 512 * 1024);
@@ -4705,6 +4710,7 @@ async function mountPage() {
     if (audit) renderAudit(audit);
     const tour = await ask("/api/tour");
     if (tour) renderTour(tour);
+    reveal(".graph-panel");
   }
   async function runDemo() {
     if (account && !account.pro.isPro()) return runBuiltInDemo();
@@ -4712,9 +4718,10 @@ async function mountPage() {
     if (!targetsInput.value.trim()) targetsInput.value = info.demo.targetFiles.join(", ");
     if (!symbolInput.value.trim()) symbolInput.value = info.demo.targetSymbol;
     await doIndex();
-    await doBlast();
-    await doAudit();
-    await doTour();
+    await doBlast(false);
+    await doAudit(false);
+    await doTour(false);
+    reveal(".graph-panel");
   }
   const onIndex = () => void doIndex();
   const onBlast = async () => {
