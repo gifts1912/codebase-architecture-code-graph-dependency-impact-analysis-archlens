@@ -4,6 +4,7 @@ var purchaseAllowed = (host) => !NO_PURCHASE_HOSTS.has((host ?? "").trim().toLow
 
 // ../../packages/kit-core/dist/promo.js
 var ID = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+var PROMO_VIEW_PLACEMENT = "view_opened";
 function attributedUrl(item) {
   try {
     const url = new URL(item.url);
@@ -1745,10 +1746,10 @@ async function createPro(host, ui, showToast2, options = {}) {
   function syncShortPaywall() {
     if (!topFeatures)
       return;
-    const shown = /* @__PURE__ */ new Set([...topFeatures, ...askedFeature ? [askedFeature] : []]);
+    const shown2 = /* @__PURE__ */ new Set([...topFeatures, ...askedFeature ? [askedFeature] : []]);
     for (const li of list.querySelectorAll("li"))
-      li.hidden = !allFeatures && !shown.has(li.dataset.feature ?? "");
-    moreFeatures.hidden = FEATURES2.every((f) => shown.has(f));
+      li.hidden = !allFeatures && !shown2.has(li.dataset.feature ?? "");
+    moreFeatures.hidden = FEATURES2.every((f) => shown2.has(f));
     moreFeatures.textContent = t(allFeatures ? "paywallLess" : "paywallMore", { count: FEATURES2.length });
     moreFeatures.setAttribute("aria-expanded", String(allFeatures));
     priceTag.hidden = assure.hidden = isApple || state.pro;
@@ -3744,25 +3745,194 @@ function createAccountUi(options) {
   };
   return ui;
 }
-async function offerPromo(host, parent, offer) {
-  const item = await host.nextPromo(offer.form, offer.placement);
-  if (!item || !parent.isConnected || offer.stillWelcome?.() === false)
-    return void 0;
-  return showPromo(parent, {
-    item,
-    form: offer.form,
-    labels: offer.labels ?? promoLabels(),
-    onEvent: (event) => host.promoEvent(item.id, event, offer.form),
-    open: (url) => host.openExternalUrl(url),
-    onNever: (scope) => {
-      if (scope === "all")
-        host.disablePromo();
+
+// ../../packages/kit-web/dist/more-tools.js
+var HEADING = { zh: "\u66F4\u591A\u5DE5\u5177", en: "More tools" };
+function mountMoreTools(host, options = {}) {
+  const panel = document.querySelector("#account-panel");
+  if (!panel)
+    return;
+  const label = options.label ?? HEADING[options.locale ?? (/^zh/i.test(document.documentElement.lang || navigator.language || "") ? "zh" : "en")];
+  const fixed = panel.querySelector("#account-buy-bundle");
+  if (fixed)
+    fixed.style.display = "none";
+  let drawn = "[]";
+  let asked = 0;
+  const load = async () => {
+    if (panel.hidden)
+      return;
+    const turn = ++asked;
+    const tools = await host.moreTools().catch(() => void 0);
+    const list = JSON.stringify(tools ?? []);
+    if (!tools || turn !== asked || options.signal?.aborted || list === drawn)
+      return;
+    drawn = list;
+    panel.querySelector(".account-tools")?.remove();
+    if (!tools.length)
+      return;
+    const section = document.createElement("div");
+    section.className = "account-tools";
+    const heading = document.createElement("p");
+    heading.textContent = label;
+    section.append(heading);
+    for (const tool of tools) {
+      const button = document.createElement("button");
+      button.type = "button";
+      const name = document.createElement("strong");
+      name.textContent = tool.title;
+      const detail = document.createElement("span");
+      detail.textContent = tool.body;
+      button.append(name, detail);
+      button.addEventListener("click", () => {
+        host.promoEvent(tool.id, "clicked", "inline");
+        host.openExternalUrl(attributedUrl(tool));
+      });
+      section.append(button);
     }
-  });
+    const feedback = panel.querySelector("#account-feedback-bar");
+    if (feedback)
+      feedback.before(section);
+    else
+      panel.append(section);
+  };
+  const observer = new window.MutationObserver(() => void load());
+  observer.observe(panel, { attributes: true, attributeFilter: ["hidden"] });
+  options.signal?.addEventListener("abort", () => observer.disconnect(), { once: true });
+  void load();
 }
 
 // ../../packages/kit-web/dist/promo-moments.js
 var VIEW_TIMINGS = { viewedMs: 5e3, busyRetryMs: 1e3, busyGiveUpMs: 10 * 6e4 };
+function createViewWatch(options) {
+  const timings = { ...VIEW_TIMINGS, ...options.timings };
+  const visible = options.visible ?? (() => !document.hidden);
+  let timer;
+  let views = 0;
+  return {
+    opened() {
+      window.clearTimeout(timer);
+      const view = ++views;
+      let seenMs = 0;
+      let busySince;
+      const wait = (ms) => {
+        timer = window.setTimeout(() => void viewed(ms), ms);
+      };
+      const viewed = async (waited) => {
+        if (view !== views)
+          return;
+        if (!visible()) {
+          seenMs = 0;
+          wait(timings.viewedMs);
+          return;
+        }
+        seenMs += waited;
+        const free = options.free();
+        if (!free) {
+          busySince ??= Date.now();
+          if (Date.now() - busySince < timings.busyGiveUpMs) {
+            wait(timings.busyRetryMs);
+            return;
+          }
+        }
+        const answer = await options.ask(seenMs, free).catch(() => void 0);
+        if (answer?.retryInMs && view === views)
+          wait(answer.retryInMs);
+      };
+      wait(timings.viewedMs);
+    },
+    cancel() {
+      views++;
+      window.clearTimeout(timer);
+    }
+  };
+}
+var EDITABLE = 'textarea, select, input:not([type="button"]):not([type="checkbox"]):not([type="radio"]), [contenteditable]:not([contenteditable="false"])';
+var shown = (selector) => {
+  const element = document.querySelector(selector);
+  return Boolean(element && !element.hidden);
+};
+function createPromoMoments(host, options) {
+  const { slot, form } = options;
+  let turn = 0;
+  let remove;
+  const asked = /* @__PURE__ */ new Set();
+  let viewing;
+  const typing = () => {
+    const focused = document.activeElement;
+    return Boolean(focused?.matches(EDITABLE) && !slot.contains(focused));
+  };
+  const welcome = () => slot.isConnected && !document.hidden && !slot.childElementCount && !shown("#upgrade") && !shown("#account-panel") && !typing() && !options.busy?.();
+  const draw = (item) => {
+    const take = showPromo(slot, {
+      item,
+      form,
+      labels: (typeof options.labels === "function" ? options.labels() : options.labels) ?? promoLabels(),
+      onEvent: (event) => {
+        host.promoEvent(item.id, event, form);
+        if (event !== "shown")
+          queueMicrotask(() => {
+            if (remove === take)
+              remove = void 0;
+            options.onChange?.(false);
+          });
+      },
+      open: (url) => host.openExternalUrl(url)
+    });
+    remove = take;
+    options.onChange?.(true);
+  };
+  const watch = createViewWatch({
+    free: welcome,
+    timings: options.timings,
+    async ask(seenMs, free) {
+      const key = viewing;
+      if (!free || key === void 0 || asked.has(key))
+        return;
+      const mine = turn;
+      const answer = await host.askPromo(form, PROMO_VIEW_PLACEMENT, seenMs);
+      if (answer.retryInMs)
+        return answer;
+      asked.add(key);
+      if (answer.item && mine === turn && key === viewing && welcome())
+        draw(answer.item);
+      return answer;
+    }
+  });
+  return {
+    async done(placement) {
+      if (!welcome())
+        return false;
+      const mine = ++turn;
+      const { item } = await host.askPromo(form, placement).catch(() => ({}));
+      if (!item || mine !== turn || !welcome())
+        return false;
+      draw(item);
+      return true;
+    },
+    opened(key) {
+      viewing = key;
+      if (asked.has(key))
+        watch.cancel();
+      else
+        watch.opened();
+    },
+    closed() {
+      viewing = void 0;
+      watch.cancel();
+    },
+    dismiss() {
+      turn++;
+      viewing = void 0;
+      watch.cancel();
+      const take = remove;
+      remove = void 0;
+      if (take) {
+        take();
+        options.onChange?.(false);
+      }
+    }
+  };
+}
 
 // ../../packages/kit-web/dist/demo.js
 var TEXT = {
@@ -3853,10 +4023,6 @@ var OWN_ACCOUNT_TEXT = {
 var BLAST_LISTS = ["#blast-hops-list", "#blast-routes-list", "#blast-tables-list", "#blast-tests-list", "#blast-hotspots-list"];
 var FEATURES = ["index", "blast", "audit"];
 var PERKS = ["perk.graph", "perk.blast", "perk.audit", "perk.once"];
-var PROMO_LABELS = {
-  zh: { sponsored: "\u63A8\u5E7F", cta: "\u4E86\u89E3\u4E00\u4E0B", close: "\u5173\u95ED", more: "\u66F4\u591A", dismissApp: "\u4E0D\u518D\u63A8\u8350\u8FD9\u4E2A\u4EA7\u54C1" },
-  en: { sponsored: "Promoted", cta: "Take a look", close: "Close", more: "More", dismissApp: "Stop recommending this product" }
-};
 var TEXT2 = {
   zh: {
     needPro: "\u514D\u8D39\u6B21\u6570\u5DF2\u7528\u5B8C\uFF0C\u5206\u6790\u65B0\u7684\u4EE3\u7801\u9700\u8981\u5F00\u901A Pro\u3002",
@@ -4084,6 +4250,7 @@ async function mountAccount(info, appName, signal) {
   const removeMarkup = mountAccountMarkup($2("#account-slot"), PERKS);
   ui.applyI18n(document);
   const pro = await createPro(host, ui, showToast, { signal });
+  mountMoreTools(host, { locale: info.locale, signal });
   signal.addEventListener("abort", () => {
     host.close();
     removeMarkup();
@@ -4160,6 +4327,9 @@ async function mountPage() {
     el2.textContent = t(el2.dataset.alText);
   });
   const account = info.account ? await mountAccount(info.account, info.name, stop.signal) : void 0;
+  const moments = account && createPromoMoments(account.host, { slot: $2("#promo-slot"), form: account.form, labels: promoLabels(locale) });
+  let promoResults = 0;
+  stop.signal.addEventListener("abort", () => moments?.dismiss());
   const repoInput = $2("#repo-input");
   const targetsInput = $2("#target-files-input");
   const symbolInput = $2("#target-symbol-input");
@@ -4334,10 +4504,10 @@ async function mountPage() {
       };
     };
     const fileView = (mods) => {
-      const shown = new Set(mods.map((m) => m.id));
+      const shown2 = new Set(mods.map((m) => m.id));
       return {
         nodes: mods.map(fileNode),
-        edges: graph.edges.filter((e) => shown.has(e.from) && shown.has(e.to)).map((e) => ({ from: e.from, to: e.to, kind: kindOf(e.from, e.to) }))
+        edges: graph.edges.filter((e) => shown2.has(e.from) && shown2.has(e.to)).map((e) => ({ from: e.from, to: e.to, kind: kindOf(e.from, e.to) }))
       };
     };
     if (graph.modules.length <= MAX_GRAPH_NODES) return { ...fileView(graph.modules), note: "", actions: [] };
@@ -4347,10 +4517,10 @@ async function mountPage() {
     const toFocus = { label: t("viewFocus"), run: () => (graphView.mode = "auto", graphView.folder = null, renderGraph()) };
     if (graphView.folder !== null) {
       const inside = graph.modules.filter((m) => group(m.id) === graphView.folder);
-      const shown = [...inside].sort((a, b) => b.fanIn + b.fanOut - (a.fanIn + a.fanOut) || a.id.localeCompare(b.id)).slice(0, MAX_GRAPH_NODES);
+      const shown2 = [...inside].sort((a, b) => b.fanIn + b.fanOut - (a.fanIn + a.fanOut) || a.id.localeCompare(b.id)).slice(0, MAX_GRAPH_NODES);
       return {
-        ...fileView(shown),
-        note: t(inside.length > shown.length ? "viewFolderCapped" : "viewFolder", { folder: graphView.folder, shown: shown.length, count: inside.length }),
+        ...fileView(shown2),
+        note: t(inside.length > shown2.length ? "viewFolderCapped" : "viewFolder", { folder: graphView.folder, shown: shown2.length, count: inside.length }),
         actions: [toFolders]
       };
     }
@@ -4358,10 +4528,10 @@ async function mountPage() {
       const hop = new Map((state.blast?.affectedModules ?? []).map((m) => [m.module, m.hop]));
       const ids = [...targets, ...[...affected].sort((a, b) => hop.get(a) - hop.get(b) || a.localeCompare(b))];
       const shownIds = new Set(ids.slice(0, MAX_GRAPH_NODES));
-      const shown = graph.modules.filter((m) => shownIds.has(m.id));
+      const shown2 = graph.modules.filter((m) => shownIds.has(m.id));
       return {
-        ...fileView(shown),
-        note: t(ids.length > shown.length ? "viewFocusCapped" : "viewFocusNote", { shown: shown.length, count: ids.length, total }),
+        ...fileView(shown2),
+        note: t(ids.length > shown2.length ? "viewFocusCapped" : "viewFocusNote", { shown: shown2.length, count: ids.length, total }),
         actions: [toFolders]
       };
     }
@@ -4570,10 +4740,8 @@ async function mountPage() {
     updateBrief();
   }
   function maybeOfferPromo() {
-    const slot = $2("#promo-slot");
-    if (account && !slot.childElementCount) {
-      void offerPromo(account.host, slot, { form: account.form, placement: "blast_analyzed", labels: PROMO_LABELS[locale] });
-    }
+    void moments?.done("blast_analyzed");
+    moments?.opened(`blast_analyzed-${++promoResults}`);
   }
   function renderBlast(blast) {
     state.blast = blast;
