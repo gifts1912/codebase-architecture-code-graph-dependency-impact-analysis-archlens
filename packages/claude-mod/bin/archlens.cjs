@@ -12318,7 +12318,7 @@ var import_node_path16 = require("node:path");
 // package.json
 var package_default = {
   name: "archlens",
-  version: "0.1.10",
+  version: "0.1.11",
   private: true,
   type: "module",
   description: "Codebase architecture dependency graph, N-hop refactor blast radius analyzer, Tarjan SCC circular dependency & layer-violation audit, and PageRank onboarding tour across TypeScript, JavaScript, Python, Go, and Rust.",
