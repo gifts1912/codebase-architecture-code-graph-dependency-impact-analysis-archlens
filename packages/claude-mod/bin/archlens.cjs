@@ -8921,12 +8921,16 @@ function productStoreReviewUrl(productIdOrSlug, host) {
 
 // ../../packages/kit-core/dist/index.js
 var YUNFAN_BILLING_ORIGIN = "https://zhiyuanv.com";
+function isLoopbackOrigin(origin) {
+  return /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?$/.test(origin);
+}
 function billingFlowUrl(raw, origin, mode, legacy = false) {
   if (typeof raw !== "string")
     throw new Error("Invalid Yunfan account link.");
   const url2 = new URL(raw);
   const base2 = mode === "restore" && !legacy ? "login" : "checkout";
-  if (url2.protocol !== "https:" || url2.origin !== origin || url2.username || url2.password || url2.search || url2.hash || !new RegExp(`^/billing/${base2}/[0-9a-f]{32}$`).test(url2.pathname)) {
+  const local = isLoopbackOrigin(origin);
+  if (url2.protocol !== "https:" || !local && url2.origin !== origin || url2.username || url2.password || url2.search || url2.hash || !new RegExp(`^/billing/${base2}/[0-9a-f]{32}$`).test(url2.pathname)) {
     throw new Error("Invalid Yunfan account link.");
   }
   return url2.href;
@@ -9230,7 +9234,7 @@ function billingOrigin(kit, raw) {
   if (!raw)
     throw new Error(`${kit.config.appName} checkout is not configured.`);
   const url2 = new URL(raw);
-  if (url2.protocol !== "https:" || url2.origin !== raw.replace(/\/$/, "")) {
+  if (url2.protocol !== "https:" && !isLoopbackOrigin(url2.origin) || url2.origin !== raw.replace(/\/$/, "")) {
     throw new Error(`${kit.config.appName} checkout requires an HTTPS origin.`);
   }
   return url2.origin;
@@ -9298,12 +9302,14 @@ function accountLinkRequest(kit, origin, path, body, loc, existingToken) {
 }
 function checkoutPost(kit, checkoutUrl, action, origin, body, token, cookie, localeHint) {
   const loc = clientLocale(kit, localeHint);
-  return fetch(checkoutUrl + "/" + action, {
+  const link2 = new URL(checkoutUrl);
+  const local = isLoopbackOrigin(origin);
+  return fetch((local ? origin + link2.pathname : checkoutUrl) + "/" + action, {
     method: "POST",
     headers: {
       "content-type": "application/json",
       ...editionHeaders(kit, loc),
-      origin,
+      origin: local ? link2.origin : origin,
       ...token && { authorization: "Bearer " + token },
       ...cookie && { cookie }
     },
@@ -11269,7 +11275,7 @@ async function connect2(ctx, mode, localeHint) {
   });
   return url2;
 }
-async function orderPro(ctx, localeHint) {
+async function orderPro(ctx, localeHint, options) {
   if (ctx.loginOnly)
     throw new Error("Only Yunfan account sign-in is available.");
   await hydrateSession(ctx);
@@ -11306,7 +11312,7 @@ async function orderPro(ctx, localeHint) {
     }
   }
   const requestOrder = async (checkoutUrl, token, cookie, persist) => {
-    const res = await checkoutPost(ctx.kit, checkoutUrl, "order", origin, {}, token, cookie, localeHint);
+    const res = await checkoutPost(ctx.kit, checkoutUrl, "order", origin, options?.prepared ? { prepared: true } : {}, token, cookie, localeHint);
     if (res.status === 401 || res.status === 403 || res.status === 404 || res.status === 410)
       return null;
     if (!res.ok)
@@ -11568,7 +11574,7 @@ function createLicenseKit(config3) {
         return ctx.current;
       },
       connect: (mode, localeHint) => connect2(ctx, mode, localeHint),
-      orderPro: (localeHint) => orderPro(ctx, localeHint),
+      orderPro: (localeHint, options) => orderPro(ctx, localeHint, options),
       sendPhoneCode: (phone, localeHint) => sendPhoneCode(ctx, phone, localeHint),
       signInByPhone: (phone, code, localeHint, wechatTransactionId) => signInByPhone(ctx, phone, code, localeHint, wechatTransactionId),
       ...appleIap && {
@@ -11878,7 +11884,8 @@ data: ${JSON.stringify(shown)}
         const license = service(binding);
         if (typeof license.orderPro !== "function")
           throw new Refusal(501, "not supported", { error: "not supported", fallback: true });
-        return { result: await orderAnswer(await license.orderPro(...locale), binding, request) };
+        const order = body.prepared === true ? license.orderPro(locale[0], { prepared: true }) : license.orderPro(...locale);
+        return { result: await orderAnswer(await order, binding, request) };
       }
       case "phone-send": {
         const license = service(binding);
@@ -12311,7 +12318,7 @@ var import_node_path16 = require("node:path");
 // package.json
 var package_default = {
   name: "archlens",
-  version: "0.1.9",
+  version: "0.1.10",
   private: true,
   type: "module",
   description: "Codebase architecture dependency graph, N-hop refactor blast radius analyzer, Tarjan SCC circular dependency & layer-violation audit, and PageRank onboarding tour across TypeScript, JavaScript, Python, Go, and Rust.",
