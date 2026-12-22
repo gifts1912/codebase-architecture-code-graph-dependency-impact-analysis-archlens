@@ -4,7 +4,7 @@
 
 ![The code architecture graph in ArchLens: which modules depend on which, and what a change reaches](https://raw.githubusercontent.com/gifts1912/codebase-architecture-code-graph-dependency-impact-analysis-archlens/main/packages/harness/screenshots/04-impact-en.png)
 
-To try it, choose “Try Demo” on the welcome strip. Your first 5 codebases are free, without sign-in.
+To try it, choose “Try Demo” on the welcome strip. The dependency graph, circular dependencies, architecture audit and code tour are free, without sign-in and without a usage limit. Blast radius analysis is free for 3 different targets (one per file, a git change set counts as one; repeating a target is free). From the 4th blast radius target on, Pro is needed.
 
 ## What it helps with
 

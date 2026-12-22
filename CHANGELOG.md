@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.1.13 (2026-12-22)
+
+- The dependency graph, architecture audit and code tour are free, without a usage limit. Blast radius analysis is free for 3 different targets (one per file, a git change set counts as one; repeats are free); more targets need Pro.
+- The page no longer opens the purchase dialog by itself: it appears only when a new target needs Pro.
+- The upgrade window says what is free and what the step needs.
+- The payment window can switch between WeChat Pay and a bank card.
+
 ## 0.1.12 (2026-12-21)
 
 - Recommendations: the panel offers other Yunfan tools at the same three moments as every Yunfan plugin: right after a task finishes, after a result has been on screen for a few seconds, and in the account panel's "More tools" list. One card at a time, dismissable with one click, never while you are typing or while a problem needs your attention.

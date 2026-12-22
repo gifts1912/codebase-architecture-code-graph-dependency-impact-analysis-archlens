@@ -4,7 +4,7 @@
 
 ![ArchLens 画出的代码架构图：哪些模块依赖哪些模块，改动会波及谁](https://raw.githubusercontent.com/gifts1912/codebase-architecture-code-graph-dependency-impact-analysis-archlens/main/packages/harness/screenshots/01-impact-zh.png)
 
-想先试试：装好后点欢迎条上的“体验示例”。分析自己的代码，前 5 个代码库免费，不用登录。
+想先试试：装好后点欢迎条上的“体验示例”。依赖图、循环依赖、架构审计、导览不限次，改动影响分析免费 3 个不同目标，无需登录；第 4 个目标起需要 Pro。
 
 ## 能帮你做什么
 

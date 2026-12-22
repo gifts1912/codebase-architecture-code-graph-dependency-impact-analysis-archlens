@@ -86,8 +86,8 @@ Optional environment variables:
 ## Pricing & Privacy
 
 - **100% Local**: Zero cloud code uploads, zero LLM API calls, zero native C++ addons.
-- **Free for your first 5 codebases**: no sign-in needed. Indexing, blast radius, audit and tour of the same codebase within two hours are one use. The built-in example in the Studio never counts and stays free.
-- **Pro**: once the free uses are used up, new code needs Pro. ¥19.9 one-time lifetime in mainland China (WeChat Pay; the payment code is shown at once and Pro unlocks on payment) or $5 one-time lifetime elsewhere (card), both with a 7-day full refund. Earlier purchases remain valid forever.
+- **Free**: The dependency graph, circular dependencies, architecture audit and code tour are free, without sign-in and without a usage limit. Blast radius analysis is free for 3 different targets (one per file, a git change set counts as one; repeating a target is free). The built-in example in the Studio is always free.
+- **Pro**: from the 4th blast radius target on, Pro is needed. ¥19.9 one-time lifetime in mainland China (WeChat Pay; the payment code is shown at once and Pro unlocks on payment) or $5 one-time lifetime elsewhere (card), both with a 7-day full refund. Earlier purchases remain valid forever.
 
 ## Links
 
