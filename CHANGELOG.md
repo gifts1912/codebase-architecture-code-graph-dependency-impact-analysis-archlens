@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.1.14 (2026-12-22)
+
+- Fixed: the link that switches the payment window between WeChat Pay and a bank card did nothing.
+- Easier to read: stronger contrast for the example strip and the payment status, and the price note always matches the amount charged.
+
 ## 0.1.13 (2026-12-22)
 
 - The dependency graph, architecture audit and code tour are free, without a usage limit. Blast radius analysis is free for 3 different targets (one per file, a git change set counts as one; repeats are free); more targets need Pro.
