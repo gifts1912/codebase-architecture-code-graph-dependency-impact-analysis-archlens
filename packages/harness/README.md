@@ -6,6 +6,8 @@
 
 To try it, choose “Try Demo” on the welcome strip. The dependency graph, circular dependencies, architecture audit and code tour are free, without sign-in and without a usage limit. Blast radius analysis is free for 3 different targets (one per file, a git change set counts as one; repeating a target is free). From the 4th blast radius target on, Pro is needed.
 
+To open it without a file, click “+” in the right sidebar and pick the **ArchLens** card.
+
 ## What it helps with
 
 - **Before a change**: see the blast radius. Starting from a file or function, it lists who uses it, step by step, with a 0–100 risk score.
