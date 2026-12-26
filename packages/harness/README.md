@@ -29,6 +29,6 @@ dsh plugin --profile web add dsh-archlens
 
 For the desktop app use `desktop` instead of `web`, then restart DeepSeek Harness.
 
-After 5 codebases, Pro is a one-time $5 (¥19.9 in mainland China) with a 7-day full refund.
+After 5 codebases, Pro is a one-time $5 (¥19.9 in mainland China).
 
 Homepage: https://zhiyuanv.com/archlens.html

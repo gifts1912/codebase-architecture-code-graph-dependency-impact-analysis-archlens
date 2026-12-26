@@ -29,6 +29,6 @@ dsh plugin --profile web add dsh-archlens
 
 桌面版把 `web` 换成 `desktop`，装完重启 DeepSeek Harness。
 
-5 个代码库用完后，Pro 为国内 ¥19.9、海外 $5，一次买断，7 天内可全额退款。
+5 个代码库用完后，Pro 为国内 ¥19.9、海外 $5，一次买断。
 
 主页：https://zhiyuanv.com/archlens.html

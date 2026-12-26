@@ -21,6 +21,6 @@ ArchLens keeps codebase indexing and architectural analysis 100% on your machine
 ## Privacy & Pricing
 
 - 100% local static codebase analysis; your source code never leaves your machine.
-- The dependency graph, circular dependencies, architecture audit and code tour are free, without sign-in and without a usage limit. Blast radius analysis is free for 3 different targets (one per file, a git change set counts as one; repeating a target is free). From the 4th blast radius target on, Pro is needed. Pro is a one-time purchase: ¥19.9 lifetime in mainland China (WeChat Pay) or $5 lifetime elsewhere (card), both with a 7-day full refund.
+- The dependency graph, circular dependencies, architecture audit and code tour are free, without sign-in and without a usage limit. Blast radius analysis is free for 3 different targets (one per file, a git change set counts as one; repeating a target is free). From the 4th blast radius target on, Pro is needed. Pro is a one-time purchase: ¥19.9 lifetime in mainland China (WeChat Pay) or $5 lifetime elsewhere (card), both.
 - Documentation: https://zhiyuanv.com/archlens.html · Privacy Policy: https://zhiyuanv.com/software.html#archlens-privacy
 - **Companion Tool — [NoteHandoff](https://zhiyuanv.com/notehandoff.html?from=archlens_vscode)**: Save architecture decisions & refactor notes into a local SQLite/Markdown second brain shared across VS Code, Cursor & Claude Code (`inkmap.noterecall-vscode`).
