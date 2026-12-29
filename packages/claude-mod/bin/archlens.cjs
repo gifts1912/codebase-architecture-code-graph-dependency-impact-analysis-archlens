@@ -8838,7 +8838,7 @@ function pickPromoTools(pick2) {
   if (state.disabled)
     return [];
   const apps = /* @__PURE__ */ new Set();
-  return pick2.items.filter((item) => item.placements?.includes(PROMO_TOOLS_PLACEMENT) && item.app !== pick2.self && !pick2.isInstalled(item.app) && !state.apps?.[item.app] && !(item.startsAt && Date.parse(item.startsAt) > now) && !(item.endsAt && Date.parse(item.endsAt) <= now)).sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0)).filter((item) => !apps.has(item.app) && apps.add(item.app)).slice(0, 5).map((item) => withVariant(item, void 0, PROMO_TOOLS_PLACEMENT));
+  return pick2.items.filter((item) => item.placements?.includes(PROMO_TOOLS_PLACEMENT) && item.app !== pick2.self && !pick2.isInstalled(item.app) && !state.apps?.[item.app] && !(item.startsAt && Date.parse(item.startsAt) > now) && !(item.endsAt && Date.parse(item.endsAt) <= now)).sort((a, b) => Number(b.app === "zhiyuanv") - Number(a.app === "zhiyuanv") || (b.priority ?? 0) - (a.priority ?? 0)).filter((item) => !apps.has(item.app) && apps.add(item.app)).slice(0, 5).map((item) => withVariant(item, void 0, PROMO_TOOLS_PLACEMENT));
 }
 function applyPromoEvent(state, id, event, form, now, app) {
   const seen = state.items[id] ?? { shows: 0 };
@@ -8893,23 +8893,32 @@ function notePromoUse(state, app, now) {
 
 // ../../packages/kit-core/dist/products.generated.js
 var GENERATED_PRODUCTS = [
+  { id: "actioninbox", name: "ActionInbox", homeDir: ".actioninbox" },
   { id: "aigccheck", name: "AigcCheck", homeDir: ".aigccheck" },
   { id: "archlens", name: "ArchLens", homeDir: ".archlens" },
+  { id: "batchdoc", name: "BatchDoc", homeDir: ".batchdoc" },
   { id: "bidmatch", name: "BidMatch", homeDir: ".bidmatch" },
   { id: "briefcheck", name: "BriefCheck", homeDir: ".briefcheck" },
   { id: "citeproof", name: "CiteProof", homeDir: ".citeproof" },
   { id: "claimdiff", name: "ClaimDiff", homeDir: ".claimdiff" },
+  { id: "collectcheck", name: "CollectCheck", homeDir: ".collectcheck" },
   { id: "copyreg", name: "CopyReg", homeDir: ".copyreg" },
   { id: "crosspost", name: "CrossPost", homeDir: ".crosspost" },
   { id: "cvtailor", name: "CVTailor", homeDir: ".cvtailor" },
+  { id: "dataproof", name: "DataProof", homeDir: ".dataproof" },
   { id: "defensedeck", name: "DefenseDeck", homeDir: ".defensedeck" },
   { id: "demoredo", name: "DemoRedo", homeDir: ".demoredo" },
+  { id: "diskradar", name: "DiskRadar", homeDir: ".diskradar" },
   { id: "docpeek", name: "DocPeek", homeDir: ".docpeek" },
   { id: "domcraft", name: "DomCraft", homeDir: ".domcraft" },
+  { id: "dossierkit", name: "DossierKit", homeDir: ".dossierkit" },
   { id: "dubquill", name: "DubQuill", homeDir: ".dubquill" },
   { id: "exampress", name: "ExamPress", homeDir: ".exampress" },
   { id: "glotgrid", name: "GlotGrid", homeDir: ".glotgrid" },
   { id: "gradenote", name: "GradeNote", homeDir: ".gradenote" },
+  { id: "grantbudget", name: "GrantBudget", homeDir: ".grantbudget" },
+  { id: "grantproof", name: "GrantProof", homeDir: ".grantproof" },
+  { id: "granttrack", name: "GrantTrack", homeDir: ".granttrack" },
   { id: "inkmap", name: "Inkmap", homeDir: ".inkmap" },
   { id: "invosift", name: "InvoSift", homeDir: ".invosift" },
   { id: "keepfix", name: "KeepFix", homeDir: ".keepfix" },
@@ -8929,13 +8938,18 @@ var GENERATED_PRODUCTS = [
   { id: "postguard", name: "PostGuard", homeDir: ".postguard" },
   { id: "proofstage", name: "ProofStage", homeDir: ".proofstage" },
   { id: "redmast", name: "RedMast", homeDir: ".redmast" },
+  { id: "researchmap", name: "ResearchMap", homeDir: ".researchmap" },
+  { id: "revisioncheck", name: "RevisionCheck", homeDir: ".revisioncheck" },
+  { id: "runwatch", name: "RunWatch", homeDir: ".runwatch" },
   { id: "schemadock", name: "SchemaDock", homeDir: ".schemadock" },
   { id: "scorelens", name: "ScoreLens", homeDir: ".scorelens" },
   { id: "sheetforge", name: "SheetForge", homeDir: ".sheetforge" },
   { id: "shipshield", name: "ShipShield", homeDir: ".shipshield" },
+  { id: "statproof", name: "StatProof", homeDir: ".statproof" },
   { id: "subquill", name: "SubQuill", homeDir: ".subquill" },
   { id: "thesisfit", name: "ThesisFit", homeDir: ".thesisfit" },
   { id: "tokenlid", name: "TokenLid", homeDir: ".tokenlid" },
+  { id: "toolscope", name: "ToolScope", homeDir: ".toolscope" },
   { id: "undovault", name: "UndoVault", homeDir: ".undovault" },
   { id: "warmpass", name: "WarmPass", homeDir: ".warmpass" },
   { id: "welayout", name: "WeLayout", homeDir: ".welayout" },
@@ -9982,6 +9996,21 @@ function doNotTrack() {
   const v = (process.env.DO_NOT_TRACK ?? "").trim().toLowerCase();
   return v !== "" && v !== "0" && v !== "false";
 }
+var withoutPicture = (item) => {
+  const { image: _image, imageRatio: _ratio, ...plain } = item;
+  return plain;
+};
+function offlineDirectory(locale) {
+  const zh = locale === "zh";
+  return [{
+    app: "zhiyuanv",
+    id: "zhiyuanv-directory",
+    placements: ["tools_menu"],
+    title: zh ? "\u667A\u5143\u89C6\u754C \xB7 \u4EA7\u54C1\u5B98\u7F51" : "ZhiyuanV \xB7 Product directory",
+    body: zh ? "\u6D4F\u89C8\u5168\u90E8\u5DE5\u5177\u3001\u5B89\u88C5\u8BF4\u660E\u4E0E\u4F7F\u7528\u6307\u5357\u3002" : "Browse tools, installation instructions and guides.",
+    url: "https://www.zhiyuanv.com/software.html" + (zh ? "" : "?lang=en")
+  }];
+}
 function createPromoKit(config3) {
   const env2 = (name) => process.env[`${config3.envPrefix}_${name}`];
   const dir = () => process.env.YUNFAN_HOME || (env2("HOME") ? (0, import_node_path14.join)(env2("HOME"), "yunfan") : (0, import_node_path14.join)((0, import_node_os5.homedir)(), ".yunfan"));
@@ -10244,7 +10273,7 @@ function createPromoKit(config3) {
   async function current(request) {
     const file2 = env2("PROMO_MANIFEST_FILE");
     const found = file2 ? parsePromoManifest(readJson2(file2)) : await manifest(request, request.origin);
-    if (found && !file2)
+    if (found && !file2 && !config3.standaloneMenu)
       warmImages(found);
     return found;
   }
@@ -10281,11 +10310,16 @@ function createPromoKit(config3) {
     },
     async tools(request) {
       try {
-        met(request);
-        const state = readState();
+        if (!config3.standaloneMenu)
+          met(request);
+        const state = config3.standaloneMenu ? readPromoState(readJson2(stateFile())) : readState();
         if (state.disabled)
           return [];
         const live = await current({ ...request, completed: 0 });
+        if (config3.standaloneMenu) {
+          const items2 = live?.items ?? offlineDirectory(request.locale);
+          return pickPromoTools({ items: items2, state, self: config3.app, isInstalled, now: Date.now() }).map(withoutPicture);
+        }
         if (!live)
           return void 0;
         const items = await Promise.all(pickPromoTools({ items: live.items, state, self: config3.app, isInstalled, now: Date.now() }).map((item) => inlineImage(iconOnly(item))));
@@ -11046,7 +11080,8 @@ function applyEntitlement(ctx, state) {
     ctx.subscription = { expiresAt, renews: state.renews === true, ...state.trial === true && { trial: true } };
   else
     delete ctx.subscription;
-  ctx.expired = connected && !active && state.expired === true && state.entitlement === ctx.kit.config.entitlement;
+  const pastExpiry = Number.isFinite(expiresAt) && expiresAt <= Date.now();
+  ctx.expired = connected && !active && (state.expired === true || pastExpiry) && state.entitlement === ctx.kit.config.entitlement;
   const refundUntil = typeof state.refundEligibleUntil === "string" ? Date.parse(state.refundEligibleUntil) : NaN;
   if ((active || ctx.pieces.length) && !ctx.subscription?.renews && Number.isFinite(refundUntil) && refundUntil > Date.now())
     ctx.refundEligibleUntil = refundUntil;
@@ -12692,6 +12727,9 @@ function builtInDemos(demos, options = {}) {
   };
 }
 
+// ../../packages/kit-node/dist/viewer-account.js
+var import_promises3 = require("node:fs/promises");
+
 // ../../packages/kit-node/dist/use-scope.js
 var import_node_fs13 = require("node:fs");
 var import_node_os8 = require("node:os");
@@ -12783,7 +12821,7 @@ var import_node_path18 = require("node:path");
 // package.json
 var package_default = {
   name: "archlens",
-  version: "0.1.22",
+  version: "0.1.23",
   private: true,
   type: "module",
   description: "Codebase architecture dependency graph, N-hop refactor blast radius analyzer, Tarjan SCC circular dependency & layer-violation audit, and PageRank onboarding tour across TypeScript, JavaScript, Python, Go, and Rust.",
@@ -44457,7 +44495,10 @@ function indexCodebase(input2) {
     const lang = EXT_TO_LANG[(0, import_node_path25.extname)(file2.path).toLowerCase()];
     if (!lang) continue;
     const { problem, ...module2 } = parseSource(file2.path, file2.content, lang, isTestModulePath(file2.path));
-    if (problem) parseWarnings.push({ file: file2.path, ...problem });
+    if (problem) {
+      parseWarnings.push({ file: file2.path, ...problem });
+      continue;
+    }
     parsed.push(module2);
   }
   const resolver = createResolver(parsed, manifests);
